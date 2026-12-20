@@ -207,7 +207,8 @@ app.route({
     }
     if (path === 'health/live' && !write) return { ok: true }
     if (path === 'health/ready' && !write) {
-      await pool.query('select 1')
+      const puzzles = await pool.query("select 1 from puzzles where enabled and kind='bug' limit 1")
+      check(puzzles.rowCount, 'No playable puzzles loaded', 503)
       return { ok: true }
     }
     if (path === 'capabilities' && !write) {

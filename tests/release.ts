@@ -59,6 +59,11 @@ try {
         break
       await new Promise((r) => setTimeout(r, 180))
     }
+    assert.equal((await fetch(base + '/api/v1/health/ready')).status, 200)
+    await db.query("update puzzles set enabled=false where kind='bug'")
+    assert.equal((await fetch(base + '/api/v1/health/ready')).status, 503)
+    await db.query("update puzzles set enabled=true where kind='bug'")
+    assert.equal((await fetch(base + '/api/v1/health/ready')).status, 200)
     const html = await fetch(base + '/')
     assert.equal(html.status, 200)
     assert.match(await html.text(), /CodeClash/)
