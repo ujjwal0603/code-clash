@@ -1,0 +1,46 @@
+# Import this Blueprint from a private Git repository. Review all paid resources before applying.
+services:
+  - type: web
+    name: codeclash-arena
+    region: singapore
+    runtime: docker
+    plan: 0.5c-512mb
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    healthCheckPath: /api/v1/health/ready
+    preDeployCommand: pnpm release:db
+    dockerCommand: pnpm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: codeclash-data
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: PILOT_CONTENT_KEY
+        generateValue: true
+  - type: worker
+    name: codeclash-judge
+    region: singapore
+    runtime: docker
+    plan: 0.5c-512mb
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    dockerCommand: pnpm worker
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: codeclash-data
+          property: connectionString
+databases:
+  - name: codeclash-data
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "17"
+    databaseName: codeclash
+    user: codeclash
+    ipAllowList: []

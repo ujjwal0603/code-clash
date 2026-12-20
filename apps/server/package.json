@@ -1,0 +1,5 @@
+{
+  "name": "@codeclash/server",
+  "private": true,
+  "type": "module"
+}

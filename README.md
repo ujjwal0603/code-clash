@@ -1,0 +1,65 @@
+# CodeClash
+
+A multiplayer debugging arcade for two browsers. Play 90-second Bug Hunt or the India-time daily puzzle without any external accounts. Code Duel and ranked play are optional. The original build prompt and architecture are in this directory.
+
+## Host with friends
+
+See [Render deployment and custom domain guide](docs/RENDER.md). Use **How to play** in the header to try the editor, and **Explore Elo** to simulate a matchup. Guest Bug Hunts work in Python, C++ and Java without any keys. Ranked Code Duels require a verified Google or GitHub identity, an active isolated judge and an enabled queue. Never run submitted programs on the web host.
+
+## This Windows installation
+
+From a PowerShell terminal, when the app is stopped, run the following.
+
+```powershell
+Set-Location -LiteralPath 'D:\game'
+.\Start-CodeClash.ps1
+```
+
+Open [localhost:5173](http://localhost:5173). This computer has a project-local PostgreSQL 17.5 cluster and pnpm binary under the ignored .local-tools directory. The launcher checks the database, applies migrations, repeats the seed and runs the frontend, server and worker. Stop development with Ctrl+C. See [the runbook](docs/RUNBOOK.md) to stop PostgreSQL. If PowerShell script execution is restricted and PostgreSQL is already running, use `node scripts/dev.mjs`.
+
+## Clean setup with Docker Compose
+
+Use Node 22.17.0, pnpm 10.34.10 and Docker with Compose. In a fresh copy with no existing .env, run the following from the project root.
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+cp .env.example .env
+docker compose up -d --wait db
+pnpm db:migrate
+pnpm db:seed
+pnpm dev
+```
+
+If Corepack is missing, use `npm install -g pnpm@10.34.10` instead of the first command. In PowerShell use `Copy-Item .env.example .env`. The local ports are 5173 for the browser, 3000 for the API and 55432 for PostgreSQL. Do not run the portable and Docker databases together on this port.
+
+## Play
+
+1. Enter a name with 3–20 letters, digits, underscores or hyphens. Select **Invite a friend**.
+2. Copy the link and open it in another browser profile or a private window. Ordinary tabs share a guest session. A link using localhost only works on this machine. See the runbook for LAN setup.
+3. Join as a second player. Both players select **Ready up**. After the three-second countdown pick one patch each. The first correct answer wins. Two wrong answers or a timeout with no correct answer produce a draw.
+4. Refresh during the game to recover it. After the result, either copy a spoiler-free score or both request a rematch. Guests can also play **Daily Bug** once per browser identity per India calendar day.
+5. For real Python judging and GitHub sign-in, follow [Optional services](docs/RUNBOOK.md#optional-services). Never paste credentials into source files. A local test stub checks integration behavior without executing submitted programs.
+
+## Verification
+
+Run pnpm commands from the root. Database suites require a disposable local PostgreSQL instance with schema creation privileges. They use temporary schemas and loopback servers. A forced termination on Windows may leave a test schema behind. Test names, examples and verdict fixtures are synthetic.
+
+| Command | Scope |
+| --- | --- |
+| `pnpm lint`, `pnpm typecheck`, `pnpm build` | Dependency boundaries, types, Vite production bundle and private sentinel scan |
+| `pnpm test` | Settlement, Elo, IST day, output and content |
+| `pnpm test:integration` | Real PostgreSQL, replay, slot races, expiry, restart, worker fencing, budget and ledger |
+| `pnpm test:judge` | Scripted local HTTP provider contract |
+| `pnpm test:e2e` | Independent browser sessions for guest and test-only ranked play. Uses installed Chrome on this workstation. Otherwise first run `pnpm exec playwright install chromium`. |
+| `pnpm test:load` | 100 simulated clients, 30-second ramp and five minutes of repeated rooms. Set CLIENTS=10 and SECONDS_TO_RUN=8 for a small check. |
+| `pnpm test:backpressure` | Ten simultaneous duels with scripted delays, no external calls |
+| `pnpm test:live` | Explicitly gated remote reference, wrong answer and timeout test. Consumes quota only after opt-in. |
+| `pnpm test:release` | Local production build, private seed, Google redirect and Java room smoke test |
+| `pnpm metrics` | Read-only pilot aggregates and local dispatch counts |
+
+## Project map
+
+The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The 26 local puzzles in content/private are demonstration data. Use independent private content for public play.
+
+See [operations](docs/RUNBOOK.md), [measured results](docs/BENCHMARKS.md), [demo and resume bullet](docs/DEMO.md) and [progress](PROGRESS.md).

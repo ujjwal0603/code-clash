@@ -1,0 +1,209 @@
+.languageBar,
+.ratingHero,
+.forecast,
+.career,
+.ratingLink {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.languageBar {
+  margin: 0 0 20px;
+  gap: 6px;
+}
+.languageBar button {
+  border: 1px solid #ffffff90;
+  background: #3735ac;
+  border-radius: 7px;
+  padding: 7px 13px;
+  font-size: 14px;
+}
+.languageBar button[aria-pressed='true'] {
+  background: #ffdc63;
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  box-shadow: 2px 2px var(--ink);
+}
+.hero {
+  padding-top: 30px;
+  padding-bottom: 32px;
+}
+.hero h2 {
+  font-size: clamp(52px, 6.8vw, 82px);
+}
+.hero p {
+  margin-bottom: 16px;
+}
+.ratingLink {
+  background: #ffde71;
+  border: var(--line);
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-size: 14px;
+}
+.ratingHero {
+  background: #252437;
+  color: #fffceb;
+  border-radius: 12px;
+  padding: 18px;
+  gap: 16px;
+}
+.ratingHero svg {
+  color: #ffda58;
+  width: 35px;
+  height: 35px;
+}
+.ratingHero strong {
+  display: block;
+  font-size: 24px;
+}
+.ratingHero span {
+  margin-left: auto;
+  font-size: 14px;
+}
+.rating input[type='range'] {
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  accent-color: #514fdb;
+}
+.rating p,
+.fineprint {
+  font-size: 15px;
+}
+.rating label {
+  margin: 12px 0;
+}
+.forecast {
+  margin: 18px 0;
+  align-items: stretch;
+}
+.forecast div {
+  flex: 1;
+  padding: 12px;
+  border-radius: 9px;
+  background: #ebebff;
+}
+.forecast div:first-child {
+  background: #bceab9;
+}
+.forecast div:last-child {
+  background: #ffcebb;
+}
+.forecast strong {
+  font-size: 22px;
+  display: block;
+}
+dialog.wide {
+  width: min(94%, 650px);
+}
+summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+.career {
+  margin: 18px 0;
+  padding: 14px 18px;
+  border: var(--line);
+  border-radius: 10px;
+  background: #fffbee;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.career b {
+  font:
+    700 15px Consolas,
+    monospace;
+}
+.career span {
+  font-size: 15px;
+}
+.ratingResult {
+  padding: 16px;
+  background: #ffde71;
+  border: var(--line);
+  border-radius: 10px;
+  margin: 18px 0;
+  font-size: 19px;
+}
+.duel select {
+  width: 100%;
+  font: inherit;
+  border: var(--line);
+  border-radius: 7px;
+  padding: 9px;
+  background: #fffdf5;
+  color: var(--ink);
+}
+.duel .actions {
+  margin-top: 12px;
+}
+.duel .source {
+  min-height: 280px;
+  background: #282c34;
+}
+.verdict {
+  padding: 12px;
+  border-top: 1px solid #c1bdb1;
+}
+.nav .help {
+  font-size: 14px;
+}
+.nav a {
+  font-size: 14px;
+}
+.rank {
+  margin: 0;
+}
+.previewLead {
+  max-width: 660px;
+}
+@media (max-width: 650px) {
+  .nav .help {
+    font-size: 13px;
+  }
+  .nav a {
+    font-size: 12px;
+  }
+  .languageBar button {
+    font-size: 13px;
+    padding: 7px 11px;
+  }
+  .ratingHero {
+    gap: 9px;
+    padding: 12px;
+  }
+  .ratingHero strong {
+    font-size: 19px;
+  }
+  .ratingHero svg {
+    display: none;
+  }
+  .ratingHero span {
+    font-size: 12px;
+  }
+  .forecast div {
+    padding: 9px;
+  }
+  .forecast small {
+    font-size: 11px;
+  }
+  .hero h2 {
+    font-size: 45px;
+  }
+  .rank .ratingLink {
+    margin-left: auto;
+  }
+  .rank strong {
+    margin-right: 0;
+  }
+  .rating .row {
+    font-size: 13px;
+  }
+  nav {
+    flex-wrap: wrap;
+  }
+  .nav {
+    gap: 6px;
+  }
+}

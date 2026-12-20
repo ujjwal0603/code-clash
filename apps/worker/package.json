@@ -1,0 +1,5 @@
+{
+  "name": "@codeclash/worker",
+  "private": true,
+  "type": "module"
+}

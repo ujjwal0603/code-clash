@@ -1,0 +1,85 @@
+import { z } from 'zod'
+export const uuid = z.uuid()
+export const nickname = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{3,20}$/)
+export const guest = z.strictObject({ nickname })
+export const language = z.enum(['python3', 'cpp', 'java'])
+export type Language = z.infer<typeof language>
+export const languageNames = { python3: 'Python 3', cpp: 'C++', java: 'Java' }
+export const create = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('bug'), language: language.default('python3') }),
+  z.strictObject({ kind: z.literal('code') }),
+])
+export const join = z.strictObject({ token: z.string().regex(/^[\w-]{32,80}$/) })
+export const answer = z.strictObject({ patchId: uuid })
+export const dailyAnswer = answer.extend({ day: z.iso.date() })
+export const source = z.strictObject({
+  language,
+  source: z
+    .string()
+    .min(1)
+    .refine((s) => new TextEncoder().encode(s).length <= 32768),
+})
+export const empty = z.strictObject({})
+export const cursor = z.strictObject({ cursor: z.coerce.number().int().min(0).max(1000000).default(0) })
+export const changed = z.object({ matchId: uuid, version: z.number(), state: z.string() })
+export const events = {
+  'match.changed': changed,
+  'match.found': changed,
+  'queue.changed': empty,
+  'attempt.updated': z.object({ attemptId: uuid }),
+  'session.revoked': empty,
+}
+export const puzzle = z.object({
+  language: language.optional(),
+  title: z.string(),
+  prompt: z.string(),
+  code: z.string(),
+  options: z.array(z.object({ id: uuid, text: z.string() })).optional(),
+  example: z.string().optional(),
+})
+export const snapshot = z.object({
+  id: uuid,
+  state: z.string(),
+  kind: z.string(),
+  ranked: z.boolean(),
+  huntLanguage: language,
+  languages: z.array(language),
+  version: z.number(),
+  serverNow: z.number(),
+  startsAt: z.number().nullable(),
+  endsAt: z.number().nullable(),
+  deadline: z.number(),
+  winnerId: uuid.nullable(),
+  puzzle: puzzle.optional(),
+  explanation: z.string().optional(),
+  correctId: uuid.optional(),
+  next: uuid.nullable(),
+  seats: z.array(
+    z.object({
+      id: uuid,
+      nickname: z.string(),
+      ready: z.boolean(),
+      voted: z.boolean(),
+      submitted: z.boolean(),
+      connected: z.boolean(),
+      seat: z.number(),
+      delta: z.number().nullable(),
+      rating: z.number(),
+    }),
+  ),
+  attempts: z.array(
+    z.object({
+      id: uuid,
+      type: z.string(),
+      verdict: z.string(),
+      feedback: z.string().nullable(),
+      language: language.nullable(),
+      patchId: uuid.nullable(),
+    }),
+  ),
+})
+export type Match = z.infer<typeof snapshot>
+export type Puzzle = z.infer<typeof puzzle>

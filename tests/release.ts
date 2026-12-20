@@ -1,0 +1,89 @@
+import { randomUUID, randomBytes } from 'node:crypto'
+import { execFileSync, spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { env, pool } from '../packages/db'
+import pg from 'pg'
+const url = new URL(env.DATABASE_URL!)
+if (!['127.0.0.1', 'localhost'].includes(url.hostname) || env.NODE_ENV === 'production')
+  throw Error('Local development only')
+const schema = 'release_' + randomUUID().replaceAll('-', '')
+await pool.query('create schema ' + schema)
+url.searchParams.set('options', '-c search_path=' + schema + ' -c timezone=UTC')
+const settings = {
+  ...env,
+  NODE_ENV: 'production',
+  PUBLIC_ORIGIN: 'https://play.example.org',
+  DATABASE_URL: url.href,
+  PORT: '3043',
+  SESSION_SECRET: randomBytes(32).toString('hex'),
+  PILOT_CONTENT_KEY: randomBytes(32).toString('hex'),
+  JUDGE_MODE: 'off',
+  GITHUB_CLIENT_ID: '',
+  GOOGLE_CLIENT_ID: 'example-client',
+  GOOGLE_CLIENT_SECRET: 'smoke-only',
+  TEST_IDENTITY: '',
+  CONTENT_PATH: '',
+}
+const db = new pg.Pool({ connectionString: url.href })
+try {
+  const run = (...args: string[]) =>
+    execFileSync(process.execPath, ['--import', 'tsx', ...args], { env: settings, stdio: 'inherit' })
+  run('packages/db/setup.ts', 'migrate')
+  run('scripts/production-seed.ts')
+  run('scripts/production-seed.ts')
+  assert.equal((await db.query('select count(*) from puzzles')).rows[0].count, '26')
+  const server = spawn(process.execPath, ['--import', 'tsx', 'apps/server/index.ts'], {
+    env: settings,
+    stdio: 'inherit',
+  })
+  const base = 'http://127.0.0.1:3043'
+  try {
+    for (let i = 0; i < 180; i++) {
+      if (
+        await fetch(base + '/api/v1/health/ready')
+          .then((r) => r.ok)
+          .catch(() => false)
+      )
+        break
+      await new Promise((r) => setTimeout(r, 180))
+    }
+    const html = await fetch(base + '/')
+    assert.equal(html.status, 200)
+    assert.match(await html.text(), /CodeClash/)
+    const auth = await fetch(base + '/api/v1/auth/google/start', { redirect: 'manual' })
+    const location = new URL(auth.headers.get('location')!)
+    assert.equal(location.origin, 'https://accounts.google.com')
+    assert.equal(
+      location.searchParams.get('redirect_uri'),
+      settings.PUBLIC_ORIGIN + '/api/v1/auth/google/callback',
+    )
+    assert.match(auth.headers.get('set-cookie')!, /Secure/)
+    const post = async (path: string, body: unknown, cookie = '') =>
+      fetch(base + '/api/v1/' + path, {
+        method: 'POST',
+        headers: {
+          cookie,
+          origin: settings.PUBLIC_ORIGIN,
+          'X-CodeClash': '1',
+          'Idempotency-Key': randomUUID(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+    const guest = await post('guests', { nickname: 'Release' })
+    const cookie = guest.headers.get('set-cookie')!.split(';')[0]
+    assert.equal(guest.status, 200)
+    const room = await post('rooms', { kind: 'bug', language: 'java' }, cookie)
+    assert.equal(room.status, 200)
+    const id = (await room.json()).matchId
+    const snapshot = await fetch(base + '/api/v1/matches/' + id, { headers: { cookie } })
+    assert.equal((await snapshot.json()).huntLanguage, 'java')
+    console.log('Production-mode static client, Google redirect, secure cookie and Java room passed')
+  } finally {
+    server.kill()
+  }
+} finally {
+  await db.end()
+  await pool.query('drop schema ' + schema + ' cascade')
+  await pool.end()
+}

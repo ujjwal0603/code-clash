@@ -1,0 +1,460 @@
+import { randomBytes, createHash } from 'node:crypto'
+import { type DB, one, clock, env } from '../../packages/db'
+import { settle, hunt, elo, timely, day } from '../../packages/domain/rules'
+import * as schema from '../../packages/contracts'
+export class Fault extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+export function check(condition: unknown, msg = 'Action unavailable', status = 409): asserts condition {
+  if (!condition) throw new Fault(status, msg)
+}
+export const token = () => randomBytes(32).toString('base64url')
+export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+export const event = (c: DB, id: string, name: string, mid?: string, mode?: string, outcome?: string) =>
+  c.query('insert into pilot_events(actor,event,match_id,mode,outcome) values($1,$2,$3,$4,$5)', [
+    hash(id),
+    name,
+    mid,
+    mode,
+    outcome,
+  ])
+export const cap = () => Math.max(0, Number(env.JUDGE_DAILY_CAP) || 0)
+export async function runtimes(c: DB): Promise<schema.Language[]> {
+  if (!['remote', 'stub'].includes(env.JUDGE_MODE || '')) return []
+  const row = await one(
+    c,
+    "select languages from provider_health where ok and checked>now()-interval '40 seconds'",
+  )
+  return schema.language.array().parse(row?.languages ?? [])
+}
+export async function available(c: DB) {
+  if (!['remote', 'stub'].includes(env.JUDGE_MODE || '') || cap() < 16) return false
+  return !!(await one(
+    c,
+    `select 1 from provider_health where ok and cardinality(languages)>0 and checked>now()-interval '40 seconds' and coalesce((select used+reserved from budgets where day=current_date),0)+16<=$1`,
+    cap(),
+  ))
+}
+export async function slots(c: DB, ids: string[], expected = 'free') {
+  const r = await c.query(
+    'select * from player_slots where player_id=any($1) order by player_id for update',
+    [ids],
+  )
+  check(
+    r.rows.length === ids.length && r.rows.every((s) => s.state === expected),
+    'Player already in a room or queue',
+  )
+  return r.rows
+}
+export async function make(
+  c: DB,
+  ids: string[],
+  kind: string,
+  ranked = false,
+  last?: string,
+  huntLanguage: schema.Language = 'python3',
+) {
+  await slots(c, ids, ranked ? 'queued' : 'free')
+  if (kind === 'code') check(await available(c), 'Judge unavailable or quota full', 503)
+  const puzzle = await one(
+    c,
+    `select id,version from puzzles where enabled and kind=$1 and ($1='code' or coalesce(public_spec->>'language','python3')=$3) order by (id=$2) asc,random() limit 1`,
+    kind,
+    last,
+    huntLanguage,
+  )
+  check(puzzle, 'No puzzles loaded', 503)
+  const m = await one(
+    c,
+    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6) returning *`,
+    kind,
+    ranked,
+    puzzle.id,
+    puzzle.version,
+    ranked ? '30 seconds' : '10 minutes',
+    huntLanguage,
+  )
+  for (const [i, id] of ids.entries()) {
+    await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,$3)', [m.id, id, i + 1])
+    await c.query(
+      "update player_slots set state='matched',match_id=$1,queued_at=null,heartbeat_at=null where player_id=$2",
+      [m.id, id],
+    )
+    if (ranked) await event(c, id, 'paired', m.id)
+  }
+  return m
+}
+async function invite(c: DB, m: Row, id: string) {
+  const secret = token()
+  await c.query('delete from invites where match_id=$1', [m.id])
+  await c.query('insert into invites(token_hash,match_id,expires_at) values($1,$2,$3)', [
+    hash(secret),
+    m.id,
+    m.ready_deadline,
+  ])
+  await event(c, id, 'issued', m.id, hash(secret))
+  return { matchId: m.id, token: secret }
+}
+type Row = Record<string, any>
+export const lock = (c: DB, mid: string) => one(c, 'select * from matches where id=$1 for update', mid)
+const players = async (c: DB, mid: string) =>
+  (await c.query('select player_id from seats where match_id=$1 order by player_id', [mid])).rows.map(
+    (x) => String(x.player_id),
+  )
+export async function finish(c: DB, m: Row, state: string, winner?: string) {
+  if (m.finished_at) return
+  if (m.kind === 'bug') {
+    // A bug match has no remote jobs, reservations or rating effects. Release both seats in the same write.
+    const row = await one(
+      c,
+      `with locked as materialized (select player_id from player_slots where match_id=$1 order by player_id for update),
+ released as (update player_slots set state='free',match_id=null where player_id in (select player_id from locked)),
+ terminal as (insert into pilot_events(event,match_id,mode,outcome) values('terminal',$1,'bug',$2))
+ update matches set state=$2,winner_id=$3,finished_at=clock_timestamp(),reason=$4,version=version+1,dirty=false where id=$1 returning *`,
+      m.id,
+      state,
+      winner,
+      winner ? 'correct' : state === 'FINISHED' ? 'draw' : state,
+    )
+    Object.assign(m, row)
+    return
+  }
+  const ids = await players(c, m.id)
+  await slots(c, ids, 'matched')
+  if (m.ranked && state === 'FINISHED') {
+    const [a, b] = (
+      await c.query('select * from players where id=any($1) order by id for update', [ids])
+    ).rows
+    const delta = elo(a.rating, b.rating, winner ? (winner === a.id ? 1 : 0) : 0.5)
+    for (const p of [a, b]) {
+      const d = p === a ? delta : -delta
+      await c.query('insert into rating_events values($1,$2,$3,$4,$5)', [
+        m.id,
+        p.id,
+        p.rating,
+        d,
+        p.rating + d,
+      ])
+      await c.query('update players set rating=rating+$1,ranked_games=ranked_games+1 where id=$2', [
+        d,
+        p.id,
+      ])
+    }
+  }
+  await c.query("update player_slots set state='free',match_id=null where match_id=$1", [m.id])
+  if (m.reserved)
+    await c.query('update budgets set reserved=reserved-$1 where day=$2', [m.reserved, m.budget_day])
+  await c.query("update attempts set verdict='cancelled' where match_id=$1 and verdict='pending'", [
+    m.id,
+  ])
+  await c.query(
+    "update judge_jobs set last_error_class=case when dispatched_at is not null and status!='done' then 'uncertain' else last_error_class end,status='done',provider_token=null,lease_until=null,lease_generation=lease_generation+1 where attempt_id in (select id from attempts where match_id=$1)",
+    [m.id],
+  )
+  await c.query(
+    'delete from submissions where attempt_id in (select id from attempts where match_id=$1)',
+    [m.id],
+  )
+  Object.assign(
+    m,
+    await one(
+      c,
+      `update matches set state=$2,winner_id=$3,finished_at=clock_timestamp(),reason=$4,version=version+1,dirty=false,reserved=0 where id=$1 returning *`,
+      m.id,
+      state,
+      winner,
+      winner ? 'correct' : state === 'FINISHED' ? 'draw' : state,
+    ),
+  )
+  await event(c, ids[0], 'terminal', m.id, m.kind, state)
+}
+export async function advance(c: DB, m: Row, now: number) {
+  if (m.finished_at) return
+  if (m.state === 'WAITING') {
+    if (now >= +m.ready_deadline) await finish(c, m, 'CANCELLED')
+    return
+  }
+  if (now < +m.starts_at) return
+  if (m.kind === 'bug' && m.state === 'ACTIVE' && now < +m.ends_at && !m.dirty) return
+  if (m.kind === 'code')
+    await c.query(
+      `update attempts set verdict='error' where match_id=$1 and verdict='pending' and received_at<=clock_timestamp()-interval '25 seconds'`,
+      [m.id],
+    )
+  const rows = (
+    await c.query('select type,player_id,verdict from attempts where match_id=$1 order by seq', [m.id])
+  ).rows
+  const result =
+    m.kind === 'bug'
+      ? hunt(rows, now, +m.ends_at)
+      : settle(rows, now, +m.ends_at, +m.settle_until || undefined)
+  if (['FINISHED', 'VOID'].includes(result.state)) return finish(c, m, result.state, result.winner)
+  if (m.state !== result.state || m.dirty)
+    Object.assign(
+      m,
+      await one(
+        c,
+        `update matches set state=$2,version=version+1,settle_until=$3,dirty=false where id=$1 returning *`,
+        m.id,
+        result.state,
+        result.until ? new Date(result.until) : null,
+      ),
+    )
+}
+export async function snapshot(c: DB, m: Row, id: string, online: (id: string) => boolean) {
+  const seats = (
+    await c.query(
+      `select p.id,p.nickname,coalesce(r.after,p.rating) rating,s.ready,s.rematch_vote voted,s.seat_no seat,r.delta,
+ exists(select 1 from attempts a where a.match_id=s.match_id and a.player_id=s.player_id and type!='sample') submitted
+ from seats s join players p on p.id=s.player_id left join rating_events r using(match_id,player_id) where s.match_id=$1 order by seat_no`,
+      [m.id],
+    )
+  ).rows
+  const done = m.state === 'FINISHED'
+  const p =
+    m.starts_at && m.state !== 'COUNTDOWN' && m.state !== 'CANCELLED'
+      ? await one(
+          c,
+          `select public_spec,case when $3 then private_spec->>'explanation' end explanation,case when $3 then private_spec->>'correctId' end correct from puzzles where id=$1 and version=$2`,
+          m.puzzle_id,
+          m.puzzle_version,
+          done,
+        )
+      : null
+  const attempts = (
+    await c.query(
+      `select id,type,language,case when type='patch' and not $3 then 'locked' else verdict end verdict,safe_feedback feedback,patch_id "patchId" from attempts where player_id=$1 and match_id=$2 order by seq`,
+      [id, m.id, done],
+    )
+  ).rows
+  return schema.snapshot.parse({
+    huntLanguage: m.hunt_language,
+    languages: m.kind === 'code' ? await runtimes(c) : [],
+    id: m.id,
+    kind: m.kind,
+    ranked: m.ranked,
+    state: m.state,
+    version: m.version,
+    serverNow: await clock(c),
+    startsAt: m.starts_at?.getTime() ?? null,
+    endsAt: m.ends_at?.getTime() ?? null,
+    deadline: +m.ready_deadline,
+    winnerId: m.winner_id,
+    next: m.successor,
+    puzzle: p?.public_spec,
+    correctId: p?.correct ?? undefined,
+    explanation: p?.explanation ?? undefined,
+    seats: seats.map((s) => ({ ...s, connected: online(s.id) })),
+    attempts,
+  })
+}
+async function daily(c: DB, id: string, body: unknown) {
+  const today = day(await clock(c))
+  await c.query(
+    `insert into daily_puzzles select $1,id,version from puzzles where enabled and kind='bug' order by md5(id::text||$1::date::text) limit 1 on conflict do nothing`,
+    [today],
+  )
+  const p = await one(
+    c,
+    `select p.public_spec,p.private_spec->>'correctId' correct,p.private_spec->>'explanation' explanation from daily_puzzles d join puzzles p on p.id=d.puzzle_id and p.version=d.version where d.day=$1`,
+    today,
+  )
+  check(p, 'No daily available', 503)
+  if (body) {
+    const a = schema.dailyAnswer.parse(body)
+    check(a.day === today, 'New daily available')
+    check(
+      p.public_spec.options.some((o: { id: string }) => o.id === a.patchId),
+      'Unknown patch',
+      400,
+    )
+    check(
+      (
+        await c.query(
+          'insert into daily_attempts(day,player_id,patch_id,correct) values($1,$2,$3,$4) on conflict do nothing',
+          [today, id, a.patchId, a.patchId === p.correct],
+        )
+      ).rowCount,
+      'Already answered',
+    )
+  }
+  const answer = await one(
+    c,
+    'select patch_id,correct from daily_attempts where day=$1 and player_id=$2',
+    today,
+    id,
+  )
+  return {
+    day: today,
+    puzzle: p.public_spec,
+    ...(answer && { answer, correctId: p.correct, explanation: p.explanation }),
+  }
+}
+export async function command(
+  c: DB,
+  id: string,
+  path: string,
+  body: unknown,
+  key: string,
+  online: (id: string) => boolean,
+) {
+  if (path === 'daily' || path === 'daily/answers') return daily(c, id, path === 'daily' ? null : body)
+  if (path === 'rooms') {
+    const data = schema.create.parse(body)
+    return invite(
+      c,
+      await make(c, [id], data.kind, false, undefined, data.kind === 'bug' ? data.language : undefined),
+      id,
+    )
+  }
+  const [, mid, action] = path.split('/')
+  const joining = path === 'rooms/join'
+  const digest = joining ? hash(schema.join.parse(body).token) : ''
+  const target = joining
+    ? (await one(c, 'select match_id from invites where token_hash=$1', digest))?.match_id
+    : schema.uuid.parse(mid)
+  check(target, 'Invite expired or used', 409)
+  // Read the seat in a fresh snapshot after any wait for the match lock.
+  const m = await lock(c, target)
+  const seat = await one(c, 'select * from seats where match_id=$1 and player_id=$2', target, id)
+  check(m && (joining || seat), 'Room not found', 404)
+  const now = await clock(c)
+  await advance(c, m, now)
+  if (!action && !joining) return snapshot(c, m, id, online)
+  if (joining) {
+    check(!seat && m.state === 'WAITING', 'Invite expired or used')
+    await slots(c, [id])
+    check(
+      (
+        await c.query(
+          'update invites set claimed_by=$2,claimed_at=clock_timestamp() where token_hash=$1 and claimed_by is null and expires_at>clock_timestamp()',
+          [digest, id],
+        )
+      ).rowCount,
+      'Invite expired or used',
+    )
+    await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,2)', [target, id])
+    await c.query("update player_slots set state='matched',match_id=$1 where player_id=$2", [target, id])
+    await event(c, id, 'claimed', target, digest)
+  } else if (action === 'invite') {
+    schema.empty.parse(body)
+    check(seat.seat_no === 1 && m.state === 'WAITING' && (await players(c, target)).length === 1)
+    return invite(c, m, id)
+  } else if (action === 'cancel') {
+    schema.empty.parse(body)
+    check(['WAITING', 'COUNTDOWN'].includes(m.state))
+    await finish(c, m, 'CANCELLED')
+  } else if (action === 'ready') {
+    schema.empty.parse(body)
+    if (seat.ready) return { matchId: target }
+    check(m.state === 'WAITING')
+    await c.query('update seats set ready=true where match_id=$1 and player_id=$2', [target, id])
+    if ((await one(c, 'select count(*) n from seats where match_id=$1 and ready', target)).n === '2') {
+      if (m.kind === 'code') {
+        check(await available(c), 'Judge unavailable', 503)
+        await c.query('insert into budgets(day) values(current_date) on conflict do nothing')
+        check(
+          (
+            await c.query(
+              'update budgets set reserved=reserved+16 where day=current_date and used+reserved+16<=$1',
+              [cap()],
+            )
+          ).rowCount,
+          'Quota exhausted',
+          503,
+        )
+        await c.query('update matches set reserved=16,budget_day=current_date where id=$1', [target])
+      }
+      await c.query("update matches set state='COUNTDOWN',starts_at=$2,ends_at=$3 where id=$1", [
+        target,
+        new Date(now + 3000),
+        new Date(now + (m.kind === 'bug' ? 93000 : 603000)),
+      ])
+    }
+  } else if (action === 'rematch') {
+    schema.empty.parse(body)
+    check(!m.ranked && ['FINISHED', 'VOID'].includes(m.state) && !m.successor)
+
+    await slots(c, [id])
+    await c.query('update seats set rematch_vote=true where match_id=$1 and player_id=$2', [target, id])
+    if (!(await one(c, 'select 1 from seats where match_id=$1 and not rematch_vote', target))) {
+      const next = await make(c, await players(c, target), m.kind, false, m.puzzle_id, m.hunt_language)
+      await c.query('update matches set successor=$2 where id=$1', [target, next.id])
+      await event(c, id, 'rematch', target)
+    }
+  } else {
+    check(m.state === 'ACTIVE' && timely(now, +m.starts_at, +m.ends_at), 'Round closed')
+    const type = action === 'answers' ? 'patch' : action === 'runs' ? 'sample' : 'final'
+    check((type === 'patch') === (m.kind === 'bug'), 'Wrong mode', 400)
+    const mine = (
+      await c.query('select verdict from attempts where match_id=$1 and player_id=$2 and type=$3', [
+        target,
+        id,
+        type,
+      ])
+    ).rows
+    check(
+      mine.length < (type === 'patch' ? 1 : type === 'sample' ? 5 : 3) &&
+        !mine.some((x) => x.verdict === 'pending'),
+      'Attempt locked or limit reached',
+    )
+    let patch: string | undefined,
+      source,
+      language: schema.Language | undefined,
+      verdict = 'pending'
+    if (type === 'patch') {
+      patch = schema.answer.parse(body).patchId
+      const p = await one(
+        c,
+        'select public_spec,private_spec from puzzles where id=$1 and version=$2',
+        m.puzzle_id,
+        m.puzzle_version,
+      )
+      check(
+        p.public_spec.options.some((o: { id: string }) => o.id === patch),
+        'Unknown patch',
+        400,
+      )
+      verdict = p.private_spec.correctId === patch ? 'pass' : 'wrong'
+    } else {
+      const submission = schema.source.parse(body)
+      source = submission.source
+      language = submission.language
+      check((await runtimes(c)).includes(language), 'That compiler is currently offline', 503)
+      if (type === 'sample')
+        check(
+          +(await one(c, "select count(*) n from judge_jobs where status!='done'")).n < 8,
+          'Judge busy',
+          503,
+        )
+    }
+    const a = await one(
+      c,
+      'insert into attempts(match_id,player_id,request_id,seq,type,patch_id,received_at,verdict,language) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id',
+      target,
+      id,
+      key,
+      m.next_seq,
+      type,
+      patch,
+      new Date(now),
+      verdict,
+      language,
+    )
+    if (source) {
+      await c.query('insert into submissions(attempt_id,source) values($1,$2)', [a.id, source])
+      await c.query('insert into judge_jobs(attempt_id) values($1)', [a.id])
+    }
+    await c.query('update matches set next_seq=next_seq+1,version=version+1 where id=$1', [target])
+    if (type === 'patch') m.dirty = true
+    await advance(c, m, now)
+    return { matchId: target, attemptId: a.id, seq: m.next_seq, status: source ? 'pending' : 'locked' }
+  }
+  await c.query('update matches set version=version+1 where id=$1', [target])
+  return { matchId: target }
+}

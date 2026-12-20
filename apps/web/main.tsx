@@ -1,0 +1,992 @@
+import React, { useEffect, useState, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import { io, type Socket } from 'socket.io-client'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Clock3,
+  Copy,
+  Gamepad2,
+  Link2,
+  LockKeyhole,
+  LogOut,
+  Medal,
+  RotateCw,
+  Share2,
+  Sun,
+  Trophy,
+  Users,
+  Terminal,
+  X,
+  History,
+} from 'lucide-react'
+import {
+  language,
+  languageNames,
+  type Language,
+  snapshot,
+  type Match,
+  type Puzzle,
+} from '../../packages/contracts'
+import Art from './Art'
+import './style.css'
+import './arcade.css'
+import { Rating, tier } from './Rating'
+type Player = {
+  id: string
+  nickname: string
+  verified: boolean
+  rating: number
+  games: number
+  played: number
+  wins: number
+  draws: number
+  ranked_wins: number
+  state: string
+  matchId: string | null
+  queuedAt: string | null
+}
+type Daily = {
+  day: string
+  puzzle: Puzzle
+  answer?: { correct: boolean; patch_id: string }
+  explanation?: string
+  correctId?: string
+}
+type Caps = { google: boolean; languages: Language[]; judge: boolean; github: boolean; ranked: boolean }
+const pending = location.hash.slice(1)
+if (pending) {
+  delete sessionStorage.room
+  sessionStorage.invite = pending
+  history.replaceState(null, '', '/')
+}
+const key = () =>
+  crypto.randomUUID?.() ??
+  '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+    (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16),
+  )
+async function api(
+  path: string,
+  body?: unknown,
+  method = body ? 'POST' : 'GET',
+  requestId = key(),
+): Promise<any> {
+  const request = () =>
+    fetch('/api/v1/' + path, {
+      method,
+      headers: body
+        ? { 'Content-Type': 'application/json', 'Idempotency-Key': requestId, 'X-CodeClash': '1' }
+        : {},
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  const res = await request().catch(() => request())
+  const data = await res.json()
+  if (!res.ok) {
+    if (res.status === 401 && (path !== 'me' || sessionStorage.active)) {
+      delete sessionStorage.active
+      expired()
+    }
+    throw Error(data.message)
+  }
+  return data
+}
+function expired() {
+  const invite = sessionStorage.invite
+  sessionStorage.clear()
+  if (invite) sessionStorage.invite = invite
+  location.reload()
+}
+const Editor = React.lazy(() => import('./Editor'))
+function App() {
+  const [me, user] = useState<Player | null>(null),
+    [caps, cap] = useState<Caps>({
+      google: false,
+      languages: [],
+      judge: false,
+      github: false,
+      ranked: false,
+    })
+  const [huntLang, setHuntLang] = useState<Language>('python3')
+  const [match, setMatch] = useState<Match>(),
+    [daily, setDaily] = useState<Daily>(),
+    [screen, show] = useState('home')
+  const [name, rename] = useState(''),
+    [link, setLink] = useState(sessionStorage.invite || ''),
+    [dialog, open] = useState('')
+  const [err, error] = useState(''),
+    [busy, loading] = useState(false),
+    [toast, msg] = useState(''),
+    [online, connect] = useState(false)
+  const [now, tick] = useState(Date.now()),
+    offset = useRef(Date.now() - performance.now()),
+    current = useRef(''),
+    socket = useRef<Socket | null>(null)
+  const [list, rows] = useState<any[]>([]),
+    [page, setPage] = useState(0)
+  const [invite, setInvite] = useState(''),
+    [loaded, init] = useState(false)
+  const act = async (fn: () => Promise<unknown>) => {
+    if (busy) return
+    loading(true)
+    error('')
+    try {
+      await fn()
+    } catch (e) {
+      error((e as Error).message)
+      if (current.current) void sync(current.current)
+    } finally {
+      loading(false)
+    }
+  }
+  async function sync(id: string) {
+    if (!id) return
+    const start = performance.now()
+    try {
+      const m = snapshot.parse(await api('matches/' + id))
+      if (current.current !== id) return
+      if (m.next) return enter(m.next)
+      offset.current = m.serverNow - (start + performance.now()) / 2
+      tick(performance.now() + offset.current)
+      setMatch((old) => (old && old.id === id && old.version > m.version ? old : m))
+    } catch (e) {
+      error((e as Error).message)
+    }
+  }
+  function enter(id: string) {
+    if (current.current !== id) {
+      if (current.current) socket.current?.emit('match.unsubscribe', current.current)
+      current.current = id
+      sessionStorage.room = id
+      setMatch(undefined)
+      socket.current?.emit('match.subscribe', id)
+    }
+    show('room')
+    open('')
+    void sync(id)
+  }
+  async function restore() {
+    const u: Player = await api('me')
+    user(u)
+    sessionStorage.active = '1'
+    if (u.matchId && u.matchId !== current.current) enter(u.matchId)
+    else if (!current.current && sessionStorage.room) enter(sessionStorage.room)
+    else if (current.current) void sync(current.current)
+    return u
+  }
+  useEffect(() => {
+    void api('capabilities')
+      .then(cap)
+      .catch(() => error('Cannot reach the server'))
+    void restore()
+      .catch(() => {
+        delete sessionStorage.room
+        for (const k of Object.keys(sessionStorage))
+          if (k.startsWith('draft:')) sessionStorage.removeItem(k)
+      })
+      .finally(() => {
+        init(true)
+        if (sessionStorage.invite) open('join')
+      })
+    const timer = setInterval(() => tick(performance.now() + offset.current), 200)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (!me) return
+    const s = io({ transports: ['websocket'] })
+    socket.current = s
+    let debounce: ReturnType<typeof setTimeout>
+    s.on('connect', () => {
+      connect(true)
+      if (current.current) s.emit('match.subscribe', current.current)
+      void restore().catch(() => {})
+    })
+    s.on('disconnect', () => connect(false))
+    s.on('session.revoked', expired)
+    s.on('attempt.updated', () => {
+      if (current.current) void sync(current.current)
+    })
+    s.on('match.changed', (hint) => {
+      if (hint.matchId !== current.current) return
+      clearTimeout(debounce)
+      debounce = setTimeout(() => void sync(hint.matchId), 40)
+    })
+    for (const e of ['queue.changed', 'match.found']) s.on(e, () => void restore().catch(() => {}))
+    const focus = () => {
+      void restore().catch(() => {})
+      void api('capabilities')
+        .then(cap)
+        .catch(() => {})
+    }
+    window.addEventListener('focus', focus)
+    const timer = setInterval(
+      () => {
+        if (!document.hidden && !terminal.current) focus()
+        s.emit('queue.heartbeat')
+      },
+      11000 + Math.random() * 2000,
+    )
+    return () => {
+      clearInterval(timer)
+      clearTimeout(debounce)
+      window.removeEventListener('focus', focus)
+      s.disconnect()
+    }
+  }, [me?.id])
+  const terminal = useRef(false)
+  const phase = match?.state,
+    live = phase === 'ACTIVE',
+    waiting = phase === 'WAITING',
+    done = ['FINISHED', 'VOID', 'CANCELLED'].includes(phase || '')
+  terminal.current = done && !match?.seats.some((s) => s.voted)
+  const due = waiting
+    ? match?.deadline
+    : phase === 'COUNTDOWN'
+      ? match?.startsAt
+      : live
+        ? match?.endsAt
+        : null
+  const left = Math.max(0, Math.ceil(((due || 0) - now) / 1000))
+  useEffect(() => {
+    if (due && left === 0) void sync(current.current)
+  }, [due, left])
+  useEffect(() => {
+    if (toast) {
+      const t = setTimeout(() => msg(''), 2400)
+      return () => clearTimeout(t)
+    }
+  }, [toast])
+  const home = () => {
+    if (current.current) socket.current?.emit('match.unsubscribe', current.current)
+    delete sessionStorage.room
+    current.current = ''
+    setMatch(undefined)
+    show('home')
+    error('')
+    void restore().catch(() => {})
+  }
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      msg('Copied to clipboard')
+    } catch {
+      window.prompt('Copy this text', text)
+    }
+  }
+  const share = (mode: string, outcome: string) => copy(mode + ' · ' + outcome + ' · ' + location.origin)
+  async function play(action: string) {
+    if (!me) {
+      if (!name.trim().match(/^[A-Za-z0-9_-]{3,20}$/))
+        throw Error('Choose a nickname with 3–20 letters, digits, _ or -')
+      await api('guests', { nickname: name.trim() })
+      await restore()
+    }
+    if (action === 'join') {
+      const r = await api('rooms/join', { token: link.trim().split('#').pop() })
+      delete sessionStorage.invite
+      setLink('')
+      enter(r.matchId)
+    }
+    if (action === 'bug' || action === 'code') {
+      const r = await api(
+        'rooms',
+        action === 'bug' ? { kind: action, language: huntLang } : { kind: action },
+      )
+      setInvite(r.token || '')
+      enter(r.matchId)
+    }
+    if (action === 'daily') {
+      setDaily(await api('daily'))
+      show('daily')
+      open('')
+    }
+    if (action === 'queue') {
+      await api('queue', {})
+      await restore()
+      home()
+    }
+  }
+  async function send(action: string, body = {}) {
+    const r = await api('matches/' + current.current + '/' + action, body)
+    if (r.token) setInvite(r.token)
+    await sync(current.current)
+  }
+  const nick = !me && (
+    <label>
+      Nickname
+      <input
+        autoComplete="off"
+        value={name}
+        maxLength={20}
+        placeholder="Pick your player name"
+        onChange={(e) => rename(e.target.value)}
+      />
+    </label>
+  )
+  const mine = match?.seats.find((s) => s.id === me?.id)
+  const wait = me?.queuedAt ? Math.floor((now - Date.parse(me.queuedAt)) / 1000) : 0
+  const listPage = async (which: string, n = 0) => {
+    rows(await api((which === 'history' ? 'me/matches' : 'leaderboard') + '?cursor=' + n))
+    setPage(n)
+    show(which)
+  }
+  const signin = caps.google ? (
+    <a href="/api/v1/auth/google/start">Sign in with Google</a>
+  ) : caps.github ? (
+    <a href="/api/v1/auth/github/start">Sign in with GitHub</a>
+  ) : null
+  const action = (a: string) => void act(() => play(a))
+  return (
+    <>
+      <header>
+        <nav>
+          <button
+            className="brand"
+            onClick={() => {
+              if (current.current) show('room')
+              else show('home')
+            }}
+          >
+            <img src="/mark.svg" />
+            CodeClash
+          </button>
+          <div className="nav">
+            {me && (
+              <>
+                <button title="Match history" onClick={() => void act(() => listPage('history'))}>
+                  <History />
+                  <span>History</span>
+                </button>
+                <button title="Leaderboard" onClick={() => void act(() => listPage('leaderboard'))}>
+                  <Trophy />
+                  <span>Ranks</span>
+                </button>
+                <b className="badge">
+                  {me.nickname}
+                  {me.verified ? ' · ' + me.rating : ''}
+                </b>
+                {!current.current && (
+                  <button
+                    aria-label="Log out"
+                    onClick={() =>
+                      void act(async () => {
+                        await api('logout', {})
+                        expired()
+                      })
+                    }
+                  >
+                    <LogOut />
+                  </button>
+                )}
+              </>
+            )}
+            {!me && (
+              <>
+                {signin || (
+                  <span className="status">
+                    <i />
+                    Guest play
+                  </span>
+                )}
+              </>
+            )}
+            {!current.current && (
+              <button className="help" onClick={() => open('tour')}>
+                How to play
+              </button>
+            )}
+          </div>
+        </nav>
+      </header>
+      <main>
+        {toast && <div role="status">{toast}</div>}
+        {err && !dialog && (
+          <div role="alert">
+            {err}
+            <button aria-label="Dismiss" onClick={() => error('')}>
+              <X />
+            </button>
+          </div>
+        )}
+        {me && !online && <p>Reconnecting to live updates…</p>}
+        {current.current && screen !== 'room' && (
+          <button className="primary" onClick={() => show('room')}>
+            Return to room <ArrowRight />
+          </button>
+        )}
+        {me?.state === 'queued' && !current.current && (
+          <div className="queue">
+            Finding a rival · {wait}s{' '}
+            {wait >= 30 && screen !== 'daily' && (
+              <button onClick={() => action('daily')}>Play daily</button>
+            )}
+            <button
+              onClick={() =>
+                void act(async () => {
+                  await api('queue', {}, 'DELETE')
+                  await restore()
+                })
+              }
+            >
+              Cancel search
+            </button>
+            {wait >= 90 && (
+              <button
+                onClick={() =>
+                  void act(async () => {
+                    await api('queue', {}, 'DELETE')
+                    await play('bug')
+                  })
+                }
+              >
+                Invite a friend instead
+              </button>
+            )}
+          </div>
+        )}
+        {screen === 'home' && (
+          <>
+            <div className="heading">
+              <div>
+                <small>
+                  <span className="square" /> THE ARCADE
+                </small>
+                <h1>{me ? 'Welcome, ' + me.nickname : 'Pick your challenge'}</h1>
+              </div>
+              <button
+                className="paper"
+                onClick={() => {
+                  error('')
+                  open('join')
+                }}
+              >
+                <Link2 />
+                Join with link
+              </button>
+            </div>
+            {me && (
+              <div className="career">
+                <b>{me.verified ? tier(me.rating) + ' · ' + me.rating + ' Elo' : 'Guest record'}</b>
+                <span>
+                  {me.played} played · {me.wins} wins · {me.draws} draws ·{' '}
+                  {me.played - me.wins - me.draws} losses
+                </span>
+                {me.verified ? (
+                  <span>
+                    {me.ranked_wins} ranked wins ·{' '}
+                    {me.games < 5 ? me.games + ' / 5 placements' : 'Rated'}
+                  </span>
+                ) : (
+                  signin
+                )}
+              </div>
+            )}
+            <section className="hero">
+              <div className="heroCopy">
+                <div className="tags">
+                  <b>
+                    <Users /> 1 VS 1
+                  </b>
+                  <b>
+                    <Clock3 /> 90 SEC
+                  </b>
+                </div>
+                <h2>Bug Hunt</h2>
+                <p>
+                  One broken snippet. Four possible fixes.
+                  <br />
+                  Beat your friend to the right patch.
+                </p>
+                <div className="languageBar" role="group" aria-label="Bug Hunt language">
+                  {language.options.map((l) => (
+                    <button key={l} aria-pressed={huntLang === l} onClick={() => setHuntLang(l)}>
+                      {languageNames[l]}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    action('bug')
+                  }}
+                >
+                  {nick}
+                  <button className="primary" disabled={!loaded || busy || me?.state === 'queued'}>
+                    Invite a friend <ArrowRight />
+                  </button>
+                </form>
+              </div>
+              <Art />
+            </section>
+            <div className="tiles">
+              <button className="tile daily" onClick={() => (me ? action('daily') : open('daily'))}>
+                <span className="icon">
+                  <Sun />
+                </span>
+                <span>
+                  <small>SOLO · DAILY</small>
+                  <strong>Daily Bug</strong>
+                  <em>One puzzle. One shot.</em>
+                </span>
+                <ArrowUpRight />
+              </button>
+              <button
+                className="tile"
+                onClick={() => (caps.judge ? (me ? action('code') : open('code')) : open('locked'))}
+              >
+                <span className="icon purple">
+                  <Terminal />
+                </span>
+                <span>
+                  <small>
+                    {caps.judge
+                      ? caps.languages.map((l) => languageNames[l]).join(' / ')
+                      : 'C++ / Java / Python'}{' '}
+                    · 10 MIN
+                  </small>
+                  <strong>Code Duel</strong>
+                  <em>{caps.judge ? 'Write code against a friend.' : 'Isolated judge offline'}</em>
+                </span>
+                {caps.judge ? <ArrowUpRight /> : <LockKeyhole />}
+              </button>
+            </div>
+            <section className="rank">
+              <Medal />
+              <strong>Ranked</strong>
+              <button className="ratingLink" onClick={() => open('rating')}>
+                {me?.verified ? me.rating + ' Elo' : 'Explore Elo'} <ArrowUpRight />
+              </button>
+              <p>
+                {caps.ranked
+                  ? me?.verified
+                    ? 'Compete for Elo'
+                    : 'Sign in to join the queue'
+                  : !caps.judge
+                    ? 'Ranked duels need an active judge.'
+                    : 'Ranked queue is paused.'}
+              </p>
+              {caps.ranked && me?.verified ? (
+                <button onClick={() => action('queue')} disabled={me.state === 'queued'}>
+                  Find rival
+                </button>
+              ) : signin && !me?.verified && caps.ranked ? (
+                signin
+              ) : (
+                <LockKeyhole />
+              )}
+            </section>
+            <footer>
+              <Gamepad2 />{' '}
+              {me?.verified
+                ? 'Verified player · One shared leaderboard across all languages'
+                : 'Guest progress stays in this browser. Clearing cookies resets it.'}
+            </footer>
+          </>
+        )}
+        {screen === 'preview' && (
+          <article>
+            <div className="row">
+              <small>CODE DUEL / PREVIEW</small>
+              <button onClick={() => show('home')}>Back to arcade</button>
+            </div>
+            <React.Suspense fallback={<p>Opening editor…</p>}>
+              <Editor />
+            </React.Suspense>
+          </article>
+        )}
+        {screen === 'daily' && daily && (
+          <article>
+            <div className="row">
+              <small>DAILY BUG / {daily.day} IST</small>
+              <button onClick={() => show('home')}>Back</button>
+            </div>
+            <Problem
+              puzzle={daily.puzzle}
+              chosen={daily.answer?.patch_id}
+              correct={daily.correctId}
+              disabled={!!daily.answer || busy}
+              select={(patchId) =>
+                void act(async () => setDaily(await api('daily/answers', { day: daily.day, patchId })))
+              }
+            />
+            {daily.answer && (
+              <>
+                <h2>{daily.answer.correct ? 'Solved!' : 'Missed it'}</h2>
+                <p>{daily.explanation}</p>
+                <button
+                  className="paper"
+                  onClick={() => share('Daily Bug', daily.answer!.correct ? 'Solved' : 'Missed')}
+                >
+                  <Share2 />
+                  Share result
+                </button>
+              </>
+            )}
+          </article>
+        )}
+        {screen === 'room' && match && (
+          <article>
+            <div className="row">
+              <small>
+                {match.ranked
+                  ? 'RANKED'
+                  : match.kind === 'bug'
+                    ? 'BUG HUNT · ' + languageNames[match.huntLanguage]
+                    : 'CODE DUEL'}{' '}
+                / {phase}
+              </small>
+              <b className="timer">
+                {due && (
+                  <>
+                    <Clock3 />
+                    {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+                  </>
+                )}
+              </b>
+            </div>
+            <div className="seats">
+              {[1, 2].map((n) => {
+                const s = match.seats.find((x) => x.seat === n)
+                return (
+                  <div key={n}>
+                    <small>
+                      P{n} {s?.id === me?.id ? '· YOU' : ''}
+                    </small>
+                    <strong>{s?.nickname || 'Waiting for friend…'}</strong>
+                    {match.ranked && s && (
+                      <b>
+                        {s.rating} Elo · {tier(s.rating)}
+                      </b>
+                    )}
+                    <span>
+                      {s && (s.connected ? '● Online' : '○ Away')}
+                      {s &&
+                        (s.voted
+                          ? ' · Rematch requested'
+                          : s.submitted
+                            ? ' · Submitted'
+                            : s.ready
+                              ? ' · Ready'
+                              : ' · Not ready')}
+                      {s?.delta != null ? ' · Elo ' + (s.delta > 0 ? '+' : '') + s.delta : ''}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            {waiting && (
+              <>
+                <h2>{match.seats.length === 1 ? 'Invite your rival' : 'Ready to play?'}</h2>
+                {match.seats.length === 1 && (
+                  <div className="actions">
+                    {invite && (
+                      <>
+                        <input
+                          aria-label="Invite link"
+                          readOnly
+                          value={location.origin + '/#' + invite}
+                          onFocus={(e) => e.target.select()}
+                        />
+                        <button className="paper" onClick={() => copy(location.origin + '/#' + invite)}>
+                          <Copy />
+                          Copy link
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() =>
+                        void act(async () =>
+                          setInvite((await api('rooms/' + match.id + '/invite', {})).token),
+                        )
+                      }
+                    >
+                      New link
+                    </button>
+                  </div>
+                )}
+                <p>
+                  The countdown starts when both players are ready.{' '}
+                  {match.ranked && 'Both players have 30 seconds to confirm.'}
+                </p>
+                <button
+                  className="primary"
+                  disabled={mine?.ready || busy}
+                  onClick={() => void act(() => send('ready'))}
+                >
+                  <Check />
+                  {mine?.ready ? 'Ready · waiting' : 'Ready up'}
+                </button>{' '}
+                <button onClick={() => void act(() => send('cancel'))}>Cancel room</button>
+              </>
+            )}
+            {phase === 'COUNTDOWN' && <div className="count">{left || 'GO!'}</div>}
+            {phase === 'SETTLING' && <h2>Checking earlier submissions…</h2>}
+            {done && (
+              <>
+                <h2>
+                  {phase === 'CANCELLED'
+                    ? 'Room closed'
+                    : phase === 'VOID'
+                      ? 'Judge unavailable · void'
+                      : match.winnerId
+                        ? match.winnerId === me?.id
+                          ? 'You won!'
+                          : 'Opponent won'
+                        : 'Draw'}
+                </h2>
+                <div className="actions">
+                  {(phase !== 'CANCELLED' || match.ranked) &&
+                    (match.ranked ? (
+                      <button className="primary" onClick={() => action('queue')}>
+                        Queue again
+                      </button>
+                    ) : (
+                      <button
+                        className="primary"
+                        disabled={mine?.voted || busy}
+                        onClick={() => void act(() => send('rematch'))}
+                      >
+                        <RotateCw />
+                        {mine?.voted ? 'Rematch requested' : 'Rematch'}
+                      </button>
+                    ))}
+                  <button className="paper" onClick={home}>
+                    Back to arcade
+                  </button>
+                  {phase === 'FINISHED' && (
+                    <button
+                      onClick={() =>
+                        share(
+                          match.kind === 'bug' ? 'Bug Hunt' : 'Code Duel',
+                          match.winnerId ? (match.winnerId === me?.id ? 'Win' : 'Loss') : 'Draw',
+                        )
+                      }
+                    >
+                      <Share2 />
+                      Share
+                    </button>
+                  )}
+                </div>
+                {mine?.delta != null && (
+                  <div className="ratingResult">
+                    <strong>
+                      {mine.rating - mine.delta} → {mine.rating} Elo
+                    </strong>{' '}
+                    · {mine.delta > 0 ? '+' : ''}
+                    {mine.delta} · {tier(mine.rating)}
+                  </div>
+                )}
+                <p>{match.explanation}</p>
+              </>
+            )}
+            {match.puzzle && match.kind === 'code' && !done && me && (
+              <React.Suspense fallback={<p>Loading editor…</p>}>
+                <Editor
+                  m={match}
+                  player={me.id}
+                  busy={busy}
+                  send={(path, source, lang) => void act(() => send(path, { source, language: lang }))}
+                />
+              </React.Suspense>
+            )}
+            {match.puzzle && match.kind === 'bug' && (
+              <Problem
+                puzzle={match.puzzle}
+                chosen={match.attempts[0]?.patchId || undefined}
+                correct={match.correctId}
+                disabled={!live || busy || !!mine?.submitted}
+                select={(patchId) => void act(() => send('answers', { patchId }))}
+              />
+            )}
+            {live && mine?.submitted && match.kind === 'bug' && (
+              <p>Answer locked. Waiting for your opponent…</p>
+            )}
+          </article>
+        )}
+        {['history', 'leaderboard'].includes(screen) && (
+          <article>
+            <button onClick={() => show(current.current ? 'room' : 'home')}>Back</button>
+            <h2>{screen === 'history' ? 'Match history' : 'Rankings'}</h2>
+            {!list.length && <p>No completed games here yet.</p>}
+            {list.map((r, i) => (
+              <p className="row" key={i}>
+                {r.nickname ? (
+                  <>
+                    #{page + i + 1} {r.nickname} · {r.rating} · {tier(r.rating)}{' '}
+                    {r.games < 5 ? '(provisional)' : ''}
+                  </>
+                ) : (
+                  <>
+                    {r.kind === 'bug' ? 'Bug Hunt' : 'Code Duel'} · {r.outcome} ·{' '}
+                    {r.delta != null && (
+                      <b>
+                        {r.delta > 0 ? '+' : ''}
+                        {r.delta} → {r.after} Elo ·{' '}
+                      </b>
+                    )}
+                    {new Date(r.finished_at).toLocaleString()}
+                  </>
+                )}
+              </p>
+            ))}
+            {page > 0 && <button onClick={() => listPage(screen, page - 50)}>Previous</button>}
+            {list.length === 50 && <button onClick={() => listPage(screen, page + 50)}>Next</button>}
+          </article>
+        )}
+      </main>
+      {dialog && (
+        <dialog
+          className={dialog === 'rating' || dialog === 'tour' ? 'wide' : ''}
+          ref={(d) => {
+            if (d && !d.open) d.showModal()
+          }}
+          onCancel={() => open('')}
+        >
+          <button
+            className="close"
+            aria-label="Close"
+            onClick={() => {
+              open('')
+              error('')
+              delete sessionStorage.invite
+            }}
+          >
+            <X />
+          </button>
+          <h2>
+            {dialog === 'rating'
+              ? 'How ratings work'
+              : dialog === 'tour'
+                ? 'Your first match'
+                : dialog === 'join'
+                  ? 'Join a room'
+                  : dialog === 'daily'
+                    ? 'Daily Bug'
+                    : 'Code Duel'}
+          </h2>
+          {dialog === 'tour' ? (
+            <>
+              <p>
+                <b>1. Pick a language.</b> Choose Python, C++ or Java for Bug Hunt. Enter a nickname and
+                select Invite a friend.
+              </p>
+              <p>
+                <b>2. Share the link.</b> Your friend joins from a different browser session. Both
+                players choose Ready up to start the countdown.
+              </p>
+              <p>
+                <b>3. Race the clock.</b> The first correct patch wins. You have 90 seconds and one
+                answer. After the round, compare results and vote for a rematch.
+              </p>
+              <p>
+                <b>Code Duel</b> gives you 10 minutes to solve the same problem in your preferred
+                languages. You can run five samples and submit three times. An earlier correct submission
+                wins even if its result arrives later.
+              </p>
+              <div className="actions">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    open('')
+                    show('preview')
+                  }}
+                >
+                  Try the editor
+                </button>
+                <button className="paper" onClick={() => open('rating')}>
+                  Explore Elo
+                </button>
+              </div>
+              {!signin && !me?.verified && (
+                <p className="fineprint">
+                  Google sign-in is offline until the host connects a Google OAuth client. Guests can
+                  play Bug Hunt and Daily Bug.
+                </p>
+              )}
+            </>
+          ) : dialog === 'rating' ? (
+            <Rating rating={me?.rating} games={me?.games} verified={me?.verified} />
+          ) : dialog === 'locked' ? (
+            <>
+              <p>
+                Code Duel needs a configured isolated judge and available quota. You can try the editor
+                now or challenge a friend to a C++, Java or Python Bug Hunt.
+              </p>
+              <button
+                className="primary"
+                onClick={() => {
+                  open('')
+                  show('preview')
+                }}
+              >
+                Try the editor <ArrowRight />
+              </button>
+            </>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                action(dialog)
+              }}
+            >
+              {!me && signin}
+              {nick}
+              {dialog === 'join' && (
+                <label>
+                  Invite link
+                  <input
+                    value={link}
+                    onChange={(e) => setLink(e.target.value)}
+                    placeholder="Paste the full invite link"
+                  />
+                </label>
+              )}
+              <button className="primary" disabled={busy}>
+                {dialog === 'join' ? 'Join game' : dialog === 'daily' ? 'Play daily' : 'Create duel'}{' '}
+                <ArrowRight />
+              </button>
+            </form>
+          )}
+          {err && <p role="alert">{err}</p>}
+        </dialog>
+      )}
+    </>
+  )
+}
+function Problem({
+  puzzle,
+  chosen,
+  correct,
+  select,
+  disabled,
+}: {
+  puzzle: Puzzle
+  chosen?: string
+  correct?: string
+  select: (id: string) => void
+  disabled: boolean
+}) {
+  return (
+    <>
+      <h2>{puzzle.title}</h2>
+      <p>{puzzle.prompt}</p>
+      <pre>{puzzle.code}</pre>
+      <div className="options">
+        {puzzle.options?.map((o, i) => (
+          <button
+            key={o.id}
+            className={o.id === correct ? 'right' : chosen === o.id ? 'picked' : ''}
+            disabled={disabled}
+            onClick={() => select(o.id)}
+          >
+            <b>{'ABCD'[i]}</b>
+            <code>{o.text}</code>
+            {o.id === correct && <Check />}
+            {chosen === o.id && ' · You'}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

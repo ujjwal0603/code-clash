@@ -1,0 +1,26 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { config } from 'dotenv'
+config({ quiet: true })
+const dir = 'apps/web/dist/assets'
+const keys = [
+  'CC_PRIVATE_8ZQ',
+  'correctId":',
+  'provider_token',
+  ...[
+    'DATABASE_URL',
+    'JUDGE_AUTH_TOKEN',
+    'GOOGLE_CLIENT_SECRET',
+    'PILOT_CONTENT_KEY',
+    'GITHUB_CLIENT_SECRET',
+    'SESSION_SECRET',
+  ]
+    .map((k) => process.env[k])
+    .filter(Boolean),
+]
+for (const file of readdirSync(dir)) {
+  const text = readFileSync(dir + '/' + file, 'utf8')
+  if (keys.some((k) => text.includes(k)) || file.endsWith('.map'))
+    throw Error('Check client asset ' + file)
+  if (file.endsWith('.js')) console.log(file, gzipSync(text).length, 'gzip bytes')
+}

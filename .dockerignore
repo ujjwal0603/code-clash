@@ -1,0 +1,13 @@
+.env*
+.secret
+.git
+.local*
+node_modules
+**/dist
+**/node_modules
+test-results
+*.zip
+CodeClash-Tour.html
+*.dump
+content/operator
+*.log

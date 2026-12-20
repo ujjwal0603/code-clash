@@ -1,0 +1,63 @@
+{
+  "name": "codeclash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22.17.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "tsx apps/server/index.ts",
+    "worker": "tsx apps/worker/index.ts",
+    "db:migrate": "tsx packages/db/setup.ts migrate",
+    "release:db": "pnpm db:migrate && tsx scripts/production-seed.ts",
+    "db:seed": "tsx packages/db/setup.ts seed",
+    "metrics": "tsx scripts/metrics.ts",
+    "lint": "eslint apps packages scripts content tests",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build --config vite.config.ts && node scripts/scan.mjs",
+    "test": "vitest run packages/domain",
+    "test:integration": "vitest run tests/integration.test.ts",
+    "test:e2e": "playwright test",
+    "test:judge": "vitest run tests/judge.test.ts tests/google.test.ts",
+    "test:live": "vitest run tests/live.test.ts",
+    "test:load": "tsx tests/load.ts",
+    "test:release": "tsx tests/release.ts",
+    "test:backpressure": "tsx tests/backpressure.ts"
+  },
+  "dependencies": {
+    "@codemirror/lang-cpp": "6.0.3",
+    "@codemirror/lang-java": "6.0.3",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/theme-one-dark": "6.1.3",
+    "@codemirror/view": "6.44.3",
+    "@fastify/static": "8.3.0",
+    "codemirror": "6.0.2",
+    "dotenv": "17.2.3",
+    "fastify": "5.12.10",
+    "lucide-react": "0.563.0",
+    "oauth4webapi": "3.8.3",
+    "pg": "8.16.3",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "socket.io": "4.8.3",
+    "socket.io-client": "4.8.3",
+    "tsx": "4.21.0",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@types/node": "22.19.11",
+    "@types/pg": "8.16.0",
+    "@types/react": "19.2.10",
+    "@types/react-dom": "19.2.3",
+    "eslint": "9.39.2",
+    "prettier": "3.8.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.54.0",
+    "vite": "7.3.2",
+    "vitest": "4.0.18"
+  }
+}
