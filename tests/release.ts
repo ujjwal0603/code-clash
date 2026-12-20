@@ -27,13 +27,25 @@ const settings = {
 const db = new pg.Pool({ connectionString: url.href })
 try {
   const run = (...args: string[]) =>
-    execFileSync(process.execPath, ['--import', 'tsx', ...args], { env: settings, stdio: 'inherit' })
+    execFileSync(process.execPath, ['--import', 'tsx', ...args], {
+      env: settings,
+      stdio: 'inherit',
+    })
   run('packages/db/setup.ts', 'migrate')
   run('scripts/production-seed.ts')
   run('scripts/production-seed.ts')
   assert.equal((await db.query('select count(*) from puzzles')).rows[0].count, '26')
   const server = spawn(process.execPath, ['--import', 'tsx', 'apps/server/index.ts'], {
-    env: settings,
+    env:
+      process.env.TEST_RAILWAY === '1'
+        ? {
+            ...settings,
+            PUBLIC_ORIGIN: '',
+            RENDER_EXTERNAL_URL: '',
+            RAILWAY_PUBLIC_DOMAIN: new URL(settings.PUBLIC_ORIGIN).hostname,
+            PGAPPNAME: schema,
+          }
+        : settings,
     stdio: 'inherit',
   })
   const base = 'http://127.0.0.1:3043'
@@ -50,7 +62,9 @@ try {
     const html = await fetch(base + '/')
     assert.equal(html.status, 200)
     assert.match(await html.text(), /CodeClash/)
-    const auth = await fetch(base + '/api/v1/auth/google/start', { redirect: 'manual' })
+    const auth = await fetch(base + '/api/v1/auth/google/start', {
+      redirect: 'manual',
+    })
     const location = new URL(auth.headers.get('location')!)
     assert.equal(location.origin, 'https://accounts.google.com')
     assert.equal(
@@ -70,15 +84,51 @@ try {
         },
         body: JSON.stringify(body),
       })
+    if (process.env.TEST_RAILWAY === '1') {
+      const active = await db.query(
+        'select count(*)::int n from pg_stat_activity where application_name=$1',
+        [schema],
+      )
+      assert.ok(active.rows[0].n > 0, 'expected a tagged server connection')
+      // An idle app releases every pool connection after the one-minute grace period.
+      await new Promise((resolve) => setTimeout(resolve, 75000))
+      const peers = await db.query(
+        'select count(*)::int n from pg_stat_activity where application_name=$1',
+        [schema],
+      )
+      assert.equal(peers.rows[0].n, 0, 'idle polling must release the database')
+    }
     const guest = await post('guests', { nickname: 'Release' })
     const cookie = guest.headers.get('set-cookie')!.split(';')[0]
     assert.equal(guest.status, 200)
     const room = await post('rooms', { kind: 'bug', language: 'java' }, cookie)
     assert.equal(room.status, 200)
     const id = (await room.json()).matchId
-    const snapshot = await fetch(base + '/api/v1/matches/' + id, { headers: { cookie } })
+    const snapshot = await fetch(base + '/api/v1/matches/' + id, {
+      headers: { cookie },
+    })
     assert.equal((await snapshot.json()).huntLanguage, 'java')
-    console.log('Production-mode static client, Google redirect, secure cookie and Java room passed')
+    if (process.env.TEST_RAILWAY === '1') {
+      await db.query("update matches set ready_deadline=now()-interval '1 second' where id=$1", [
+        id,
+      ])
+      for (let i = 0; i < 40; i++) {
+        if (
+          (await db.query('select state from matches where id=$1', [id])).rows[0].state ===
+          'CANCELLED'
+        )
+          break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      assert.equal(
+        (await db.query('select state from matches where id=$1', [id])).rows[0].state,
+        'CANCELLED',
+      )
+      console.log('Railway idle and match timer recovery passed')
+    }
+    console.log(
+      'Production-mode static client, Google redirect, secure cookie and Java room passed',
+    )
   } finally {
     server.kill()
   }

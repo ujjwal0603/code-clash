@@ -10,7 +10,10 @@ import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { googleEnabled, googleLogin } from './google'
 import { extras, matchmake, oauth, enabled } from './ranked'
 const prod = env.NODE_ENV === 'production',
-  origin = env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:5173'
+  origin =
+    env.PUBLIC_ORIGIN ||
+    env.RENDER_EXTERNAL_URL ||
+    (env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + env.RAILWAY_PUBLIC_DOMAIN : 'http://localhost:5173')
 if (
   prod &&
   (!origin.startsWith('https://') ||
@@ -28,6 +31,14 @@ const io = new Server(app.server, {
   maxHttpBufferSize: 2048,
   allowRequest: (req, cb) => cb(null, req.headers.origin === origin),
 })
+// A single guest-only Railway instance can park its database timers between games.
+const canPark = prod && !!env.RAILWAY_PUBLIC_DOMAIN && (env.JUDGE_MODE || 'off') === 'off'
+let parked = false
+let nextIdleCheck = Date.now() + 60000
+function wake() {
+  parked = false
+  nextIdleCheck = Date.now() + 60000
+}
 const cookie = (v = '', key = 'cc') =>
   v
     .split(/;\s*/)
@@ -89,6 +100,8 @@ io.use(async (socket, next) => {
   }
 })
 io.on('connection', (socket) => {
+  wake()
+  socket.on('disconnect', wake)
   const { id, k } = socket.data
   socket.join(['p' + id, 's' + k])
   socket.use(async (_, next) => {
@@ -114,7 +127,8 @@ io.on('connection', (socket) => {
     try {
       if (
         s.uuid.safeParse(mid).success &&
-        (await pool.query('select 1 from seats where match_id=$1 and player_id=$2', [mid, id])).rowCount
+        (await pool.query('select 1 from seats where match_id=$1 and player_id=$2', [mid, id]))
+          .rowCount
       ) {
         await socket.join('m' + mid)
         if (typeof cb === 'function') cb(true)
@@ -145,6 +159,9 @@ app.addHook('onRequest', async (req, res) => {
       "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     )
   if (req.url.startsWith('/api/')) res.header('Cache-Control', 'no-store')
+})
+app.addHook('onResponse', async (req) => {
+  if (req.url.startsWith('/api/') && !req.url.startsWith('/api/v1/health/')) wake()
 })
 app.setErrorHandler((err: Error, _req, res) => {
   const status =
@@ -181,7 +198,11 @@ app.route({
     const k = sign(cookie(req.headers.cookie))
     if (!write) limit('read' + req.ip, 12000)
     if (write) {
-      check(req.headers.origin === origin && req.headers['x-codeclash'] === '1', 'Invalid origin', 403)
+      check(
+        req.headers.origin === origin && req.headers['x-codeclash'] === '1',
+        'Invalid origin',
+        403,
+      )
       limit('ip' + req.ip, 2400)
     }
     if (path === 'health/live' && !write) return { ok: true }
@@ -302,19 +323,33 @@ app.route({
   },
 })
 if (prod)
-  await app.register((await import('@fastify/static')).default, { root: resolve('apps/web/dist') })
+  await app.register((await import('@fastify/static')).default, {
+    root: resolve('apps/web/dist'),
+  })
 async function notifyAttempts(mid: string) {
   const attempts = await pool.query(
     "select player_id,id from attempts where match_id=$1 and type!='patch' and verdict!='pending'",
     [mid],
   )
-  for (const a of attempts.rows) io.to('p' + a.player_id).emit('attempt.updated', { attemptId: a.id })
+  for (const a of attempts.rows)
+    io.to('p' + a.player_id).emit('attempt.updated', { attemptId: a.id })
 }
 let busy = false
 async function sweep() {
   if (busy) return
   busy = true
   try {
+    if (canPark && !io.sockets.sockets.size && Date.now() >= nextIdleCheck) {
+      const pending = await pool.query(
+        "select 1 from matches where finished_at is null union all select 1 from player_slots where state='queued' limit 1",
+      )
+      // A new request or socket may have arrived during the query.
+      if (!pending.rowCount && !io.sockets.sockets.size && Date.now() >= nextIdleCheck) {
+        parked = true
+        return
+      }
+      if (pending.rowCount) wake()
+    }
     const due = await pool.query(
       `select id,kind from matches where finished_at is null and (dirty or case state when 'WAITING' then ready_deadline when 'COUNTDOWN' then starts_at when 'ACTIVE' then ends_at else settle_until end<=clock_timestamp() or exists(select 1 from attempts a where match_id=matches.id and verdict='pending' and received_at<now()-interval '25 seconds')) limit 100`,
     )
@@ -331,7 +366,7 @@ async function sweep() {
   }
 }
 const safe = (fn: () => Promise<unknown>) => () =>
-  void fn().catch(() => console.warn('Maintenance delayed'))
+  !parked && void fn().catch(() => console.warn('Maintenance delayed'))
 const timers = [
   setInterval(safe(sweep), 250),
   setInterval(
@@ -355,7 +390,10 @@ const timers = [
     60000,
   ),
 ]
-await app.listen({ port: Number(env.PORT || 3000), host: prod ? '0.0.0.0' : '127.0.0.1' })
+await app.listen({
+  port: Number(env.PORT || 3000),
+  host: prod ? '0.0.0.0' : '127.0.0.1',
+})
 console.log('CodeClash', origin)
 for (const sig of ['SIGTERM', 'SIGINT'])
   process.once(sig, async () => {
