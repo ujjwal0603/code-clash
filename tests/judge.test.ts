@@ -1,6 +1,27 @@
-import { it, expect } from 'vitest'
+import { it, expect, vi } from 'vitest'
 import { provider } from './provider'
 import { Judge } from '../apps/worker/judge'
+import { evaluate } from '../apps/worker/wandbox'
+it('treats unavailable compiler containers as provider errors and never returns hidden output', async () => {
+  const request = vi.spyOn(globalThis, 'fetch')
+  try {
+    vi.stubEnv('JUDGE_MODE', 'wandbox')
+    const fail = { status: '126', compiler_error: 'Error: OCI runtime error: unavailable' }
+    request.mockResolvedValueOnce(Response.json(fail)).mockResolvedValueOnce(Response.json(fail))
+    const fixture = { input: 'example', expected: 'private-output' }
+    expect(await evaluate('class Main {}', 'java', fixture, false)).toEqual({ verdict: 'error' })
+    expect(request).toHaveBeenCalledTimes(2)
+    request.mockResolvedValueOnce(Response.json({ status: '0', program_output: 'private-output' }))
+    const result = await evaluate('int main(){}', 'cpp', fixture, false)
+    expect(result.verdict).toBe('pass')
+    expect(result.feedback).toBeUndefined()
+    for (const [, opts] of request.mock.calls)
+      expect(String(opts?.body)).not.toContain('private-output')
+  } finally {
+    request.mockRestore()
+    vi.unstubAllEnvs()
+  }
+})
 it('checks capabilities, sends only allowlisted inputs and redacts hidden outputs', async () => {
   const stub = await provider()
   try {

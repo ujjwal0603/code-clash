@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { ZodError } from 'zod'
 import { pool, env, tx, one, clock, type DB } from '../../packages/db'
 import * as s from '../../packages/contracts'
-import { Fault, check, token, command, lock, advance, available, runtimes } from './game'
+import { Fault, check, token, command, lock, advance, available, runtimes, retryAfter } from './game'
 import { createHmac } from 'node:crypto'
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { googleEnabled, googleLogin } from './google'
@@ -225,6 +225,7 @@ app.route({
         googleButton: googleButton(),
         passkeys: passkeysOn(),
         compiler: compilerName(),
+        retryAfter: await tx(retryAfter),
         languages: await tx(runtimes),
         ranked: judge && enabled(),
       }

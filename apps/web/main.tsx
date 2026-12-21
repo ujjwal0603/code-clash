@@ -63,6 +63,7 @@ type Caps = {
   passkeys?: boolean
   googleButton?: boolean
   compiler?: string
+  retryAfter?: number
   google: boolean
   languages: Language[]
   judge: boolean
@@ -127,6 +128,17 @@ function App() {
   const points = pace === 'blitz' ? me?.blitz_rating : me?.rating
   const games = pace === 'blitz' ? me?.blitz_games : me?.games
   const mode = pace === 'blitz' ? 'Blitz' : 'Rapid'
+  useEffect(() => {
+    if (!caps.retryAfter) return
+    const timer = setTimeout(
+      () =>
+        void api('capabilities')
+          .then(cap)
+          .catch(() => {}),
+      (caps.retryAfter + 1) * 1000,
+    )
+    return () => clearTimeout(timer)
+  }, [caps])
   const [huntLang, setHuntLang] = useState<Language>('python3')
   const [match, setMatch] = useState<Match>(),
     [daily, setDaily] = useState<Daily>(),
@@ -608,7 +620,13 @@ function App() {
                     · {pace === 'blitz' ? 3 : 10} MIN
                   </small>
                   <strong>Code Duel</strong>
-                  <em>{caps.judge ? 'Write code against a friend.' : 'Isolated judge offline'}</em>
+                  <em>
+                    {caps.retryAfter
+                      ? 'Compiler recovering · duels paused'
+                      : caps.judge
+                        ? 'Write code against a friend.'
+                        : 'Isolated judge offline'}
+                  </em>
                 </span>
                 {caps.judge ? <ArrowUpRight /> : <LockKeyhole />}
               </button>
@@ -996,8 +1014,10 @@ function App() {
           ) : dialog === 'locked' ? (
             <>
               <p>
-                Code Duel needs a configured isolated judge and available quota. You can try the editor
-                now or challenge a friend to a C++, Java or Python Bug Hunt.
+                {caps.retryAfter
+                  ? 'The compiler did not respond. New matches are paused for up to two minutes.'
+                  : 'Code Duel needs an available compiler and run quota.'}{' '}
+                You can try the editor now or challenge a friend to a C++, Java or Python Bug Hunt.
               </p>
               <button
                 className="primary"

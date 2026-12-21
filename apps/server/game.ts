@@ -45,7 +45,17 @@ export async function runtimes(c: DB): Promise<schema.Language[]> {
   )
   return schema.language.array().parse(row?.languages ?? [])
 }
+// Single web replica. Do not start new duels during a compiler outage.
+export async function retryAfter(c: DB) {
+  if (!compilerName()) return 0
+  const recent = await one(
+    c,
+    `select greatest(0,ceil(extract(epoch from max(received_at) + interval '2 minutes' - now())))::int seconds from attempts where verdict='error' and type in ('sample','final') and received_at > now()-interval '2 minutes'`,
+  )
+  return recent?.seconds ?? 0
+}
 export async function available(c: DB) {
+  if (await retryAfter(c)) return false
   if (compilerName())
     return !!(await one(
       c,
