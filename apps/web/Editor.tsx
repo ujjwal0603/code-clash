@@ -67,10 +67,12 @@ export default function Editor(props: Props | { m?: never }) {
     return supported.includes(saved) ? saved : (supported[0] ?? 'cpp')
   })
   const [size, setSize] = useState(0)
+  const [blocked, showBlocked] = useState(false)
   const box = useRef<HTMLDivElement>(null),
     editor = useRef<EditorView | null>(null)
   const key = prefix + ':' + lang
   useEffect(() => {
+    showBlocked(false)
     sessionStorage.setItem(prefix, lang)
     const doc = sessionStorage.getItem(key) ?? (lang === 'python3' ? puzzle.code : starter[lang])
     setSize(new TextEncoder().encode(doc).length)
@@ -93,31 +95,71 @@ export default function Editor(props: Props | { m?: never }) {
       ],
     })
     editor.current = view
-    return () => view.destroy()
+    // Capture before CodeMirror's own clipboard/drop handlers. Do not read clipboard contents.
+    const host = box.current!
+    const handlers = [
+      'paste',
+      'cut',
+      'copy',
+      'drop',
+      'dragstart',
+      'dragover',
+      'beforeinput',
+      'keydown',
+    ]
+    let reset: ReturnType<typeof setTimeout>
+    const guard = (e: Event) => {
+      if (e instanceof KeyboardEvent) {
+        const key = e.key.toLowerCase()
+        if (
+          !((e.ctrlKey || e.metaKey) && ['c', 'x', 'v', 'insert'].includes(key)) &&
+          !(e.shiftKey && ['insert', 'delete'].includes(key))
+        )
+          return
+      }
+      if (e instanceof InputEvent && !/Paste|Drop|Cut|Drag/.test(e.inputType)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.type === 'dragover') return
+      showBlocked(true)
+      clearTimeout(reset)
+      reset = setTimeout(() => showBlocked(false), 2300)
+    }
+    handlers.forEach((name) => host.addEventListener(name, guard, true))
+    return () => {
+      handlers.forEach((name) => host.removeEventListener(name, guard, true))
+      clearTimeout(reset)
+      view.destroy()
+    }
   }, [prefix, key, lang, puzzle.code])
   const disabled = !supported.includes(lang) || size > 32768 || !size
   return (
     <>
       <div className="duel">
         <div>
+          {m?.puzzle?.difficulty && (
+            <span className="topic">
+              {m.puzzle.difficulty} · {m.puzzle.topic}
+            </span>
+          )}
           <h2>{puzzle.title}</h2>
           <p>{puzzle.prompt}</p>
           <pre>{puzzle.example}</pre>
           {m && (
             <p className="fineprint">
-              The first correct submission wins. Sample runs do not count. A judge failure can void the
-              match.
+              The first correct submission wins. Sample runs do not count. A judge failure can void
+              the match.
             </p>
           )}
           {m ? (
             <p className="fineprint">
-              Run and Submit send source to {props.compiler || 'the external judge'}. Keep secrets out
-              of your code.
+              Run and Submit send source to {props.compiler || 'the external judge'}. Keep secrets
+              out of your code.
             </p>
           ) : (
             <p className="fineprint">
-              Editor preview only. Your drafts stay in this tab. Switch languages to see each starter.
-              Running code requires an active judge.
+              Editor preview only. Your drafts stay in this tab. Switch languages to see each
+              starter. Running code requires an active judge.
             </p>
           )}
         </div>
@@ -137,6 +179,11 @@ export default function Editor(props: Props | { m?: never }) {
             <small>{(size / 1024).toFixed(1)} / 32 KiB</small>
           </div>
           <div className="source" ref={box} />
+          <div className={blocked ? 'typingRule blocked' : 'typingRule'} role="status">
+            {blocked
+              ? 'Action blocked. Type your solution in the editor.'
+              : 'Type your solution here. Copy, cut, paste and drop are disabled.'}
+          </div>
           {disabled && (
             <p>
               {!supported.includes(lang)
@@ -157,7 +204,9 @@ export default function Editor(props: Props | { m?: never }) {
                   <button
                     key={type}
                     className={sample ? 'paper' : 'primary'}
-                    disabled={props.busy || pending || left <= 0 || m.state !== 'ACTIVE' || disabled}
+                    disabled={
+                      props.busy || pending || left <= 0 || m.state !== 'ACTIVE' || disabled
+                    }
                     onClick={() =>
                       props.send(
                         sample ? 'runs' : 'submissions',

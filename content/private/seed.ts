@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-function id(s: string) {
+export function id(s: string) {
   const h = createHash('sha256')
     .update('pilot-demo/' + s)
     .digest('hex')
@@ -224,7 +224,10 @@ const input = (rows: number[][]) =>
   [rows.length, ...rows.map((a) => [a.length, ...a].join(' '))].join('\n')
 const code = 'for _ in range(int(input())):\n    n, *a = map(int, input().split())\n    print(0)'
 export const duels = tasks.map(([title, goal, solve, expr]) => {
-  const sample = { input: input(cases.slice(0, 2)), expected: cases.slice(0, 2).map(solve).join('\n') }
+  const sample = {
+    input: input(cases.slice(0, 2)),
+    expected: cases.slice(0, 2).map(solve).join('\n'),
+  }
   return {
     id: id(title),
     version: 1,

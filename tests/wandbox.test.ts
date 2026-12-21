@@ -39,7 +39,9 @@ it.runIf(process.env.RUN_WANDBOX_TEST === '1' || process.env.TEST_ONLINECOMPILER
       const m = await a.call(path)
       expect(m.pace).toBe('blitz')
       expect(m.endsAt - m.startsAt).toBe(180000)
-      expect(m.languages).toEqual(['cpp', 'java'])
+      expect(m.languages).toEqual(
+        process.env.TEST_ONLINECOMPILER === '1' ? ['cpp', 'java', 'python3'] : ['cpp', 'java'],
+      )
       const sample = await b.call(path + '/runs', {
         language: 'java',
         source:

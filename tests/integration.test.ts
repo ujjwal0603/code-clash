@@ -32,7 +32,9 @@ it('serializes competing guests, replays, recovery, queue races, leases, quota a
     await expect(a.call('rooms', { kind: 'code' }, key)).rejects.toMatchObject({ status: 409 })
     await expect(a.call('rooms', { kind: 'bug' })).rejects.toMatchObject({ status: 409 })
     await expect(a.call('rooms/join', { token: room.token })).rejects.toMatchObject({ status: 409 })
-    const race = await Promise.allSettled([b, c].map((p) => p.call('rooms/join', { token: room.token })))
+    const race = await Promise.allSettled(
+      [b, c].map((p) => p.call('rooms/join', { token: room.token })),
+    )
     expect(race.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
     const [peer, outsider] = race[0].status === 'fulfilled' ? [b, c] : [c, b]
     await expect(outsider.call(path)).rejects.toMatchObject({ status: 404 })
@@ -46,7 +48,9 @@ it('serializes competing guests, replays, recovery, queue races, leases, quota a
     await Promise.all([a, a, peer, peer].map((p) => p.call(path + '/ready', {})))
     const first = await a.call(path)
     expect(first.puzzle).toBeUndefined()
-    await db.query("update matches set starts_at=now()-interval '1 second' where id=$1", [room.matchId])
+    await db.query("update matches set starts_at=now()-interval '1 second' where id=$1", [
+      room.matchId,
+    ])
     const snap = await a.call(path)
     const p = hunts.find((h) => h.pub.title === snap.puzzle.title)!
     const patchId = p.pub.options.find((o) => o.id !== p.priv.correctId)!.id
@@ -56,9 +60,11 @@ it('serializes competing guests, replays, recovery, queue races, leases, quota a
     )
     expect(results[0]).toEqual(results[1])
     await db.query('update matches set ends_at=clock_timestamp() where id=$1', [room.matchId])
-    await expect(peer.call(path + '/answers', { patchId: p.priv.correctId })).rejects.toMatchObject({
-      status: 409,
-    })
+    await expect(peer.call(path + '/answers', { patchId: p.priv.correctId })).rejects.toMatchObject(
+      {
+        status: 409,
+      },
+    )
     await app.restart()
     await expect(outsider.call('rooms/join', { token: room.token })).rejects.toMatchObject({
       status: 409,
@@ -106,7 +112,7 @@ it('serializes competing guests, replays, recovery, queue races, leases, quota a
     expect((await b.call('attempts/' + r.attemptId)).verdict).toBe('wrong')
     const puzzle = (
       await db.query(
-        "select private_spec->'final'->>'expected' result from puzzles p join matches m on m.puzzle_id=p.id where m.id=$1",
+        "select coalesce(m.variant->'priv',p.private_spec)->'final'->>'expected' result from puzzles p join matches m on m.puzzle_id=p.id where m.id=$1",
         [mid],
       )
     ).rows[0]
@@ -114,9 +120,10 @@ it('serializes competing guests, replays, recovery, queue races, leases, quota a
     await b.call(ranked + '/submissions', code)
     for (let i = 0; i < 50 && (await a.call(ranked)).state !== 'FINISHED'; i++) await wait(200)
     await Promise.all([a, b, a, b].map((p) => p.call(ranked)))
-    const ledger = await db.query('select after from rating_events where match_id=$1 order by after', [
-      mid,
-    ])
+    const ledger = await db.query(
+      'select after from rating_events where match_id=$1 order by after',
+      [mid],
+    )
     expect((await b.call('me')).rating).toBe(1212)
     expect((await b.call('me/matches'))[0].delta).toBe(12)
     expect((await a.call('leaderboard'))[0].rating).toBe(1212)

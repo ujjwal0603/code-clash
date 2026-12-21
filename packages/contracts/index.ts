@@ -10,6 +10,15 @@ export type Language = z.infer<typeof language>
 export const languageNames = { python3: 'Python 3', cpp: 'C++', java: 'Java' }
 export const pace = z.enum(['blitz', 'rapid'])
 export type Pace = z.infer<typeof pace>
+export const difficulty = z.enum(['Easy', 'Medium', 'Hard'])
+export type Difficulty = z.infer<typeof difficulty>
+export const levelFor = (elo: number): Difficulty =>
+  elo < 1300 ? 'Easy' : elo < 1600 ? 'Medium' : 'Hard'
+export const botRequest = z.strictObject({
+  pace,
+  fromQueue: z.boolean().default(false),
+  difficulty: difficulty.optional(),
+})
 export const queue = z.strictObject({ pace: pace.default('rapid') })
 export const create = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bug'), language: language.default('python3') }),
@@ -41,6 +50,8 @@ export const events = {
 export const puzzle = z.object({
   language: language.optional(),
   title: z.string(),
+  difficulty: difficulty.optional(),
+  topic: z.string().optional(),
   prompt: z.string(),
   code: z.string(),
   options: z.array(z.object({ id: uuid, text: z.string() })).optional(),
@@ -51,6 +62,7 @@ export const snapshot = z.object({
   state: z.string(),
   kind: z.string(),
   ranked: z.boolean(),
+  botMs: z.number().nullable().optional(),
   huntLanguage: language,
   pace,
   elapsedMs: z.number().nullable(),

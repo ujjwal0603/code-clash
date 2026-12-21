@@ -313,3 +313,165 @@ a.privacy {
   text-underline-offset: 3px;
   padding: 0;
 }
+
+.botStrip,
+.botInfo,
+.libraryFilters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.botStrip,
+.botInfo {
+  margin: 18px 0;
+  padding: 16px 22px;
+  background: #e8e6ff;
+  border: var(--line);
+  border-radius: 12px;
+  box-shadow: 2px 2px var(--ink);
+}
+.botStrip > div,
+.botInfo span {
+  flex: 1 1 180px;
+}
+.botFace {
+  display: grid;
+  place-items: center;
+  height: 46px;
+  width: 46px;
+  background: #ffdf70;
+  border: var(--line);
+  border-radius: 12px;
+}
+.botFace svg {
+  width: 30px;
+  height: 30px;
+}
+.botStrip strong {
+  font-size: 20px;
+}
+.botStrip p,
+.botInfo {
+  font-size: 14px;
+}
+.botStrip p {
+  margin: 4px 0 0;
+}
+.libraryFilters {
+  margin-bottom: 14px;
+  gap: 8px;
+}
+.botStrip select,
+.libraryFilters select,
+.libraryFilters button {
+  font: inherit;
+  font-weight: 650;
+  font-size: 14px;
+  min-height: 41px;
+  padding: 8px 12px;
+  border: var(--line);
+  background: var(--base);
+  border-radius: 8px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.libraryFilters select {
+  margin-left: auto;
+}
+.libraryFilters button[aria-pressed='true'] {
+  background: #473cc5;
+  color: white;
+}
+.botStrip .primary {
+  min-height: 44px;
+  padding: 10px 16px;
+}
+.studyCard {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 9px;
+  padding: 17px;
+  background: var(--base);
+  border: var(--line);
+  border-radius: 12px;
+}
+.studyCard strong {
+  font-size: 19px;
+  margin-bottom: 9px;
+}
+.cf .studyCard a {
+  position: static;
+  flex-direction: row;
+  align-items: center;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 14px;
+  background: none;
+  box-shadow: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cf .studyCard a:first-of-type {
+  margin-top: auto;
+  color: #4136aa;
+}
+.cf .studyCard a svg {
+  position: static;
+  height: 16px;
+}
+.cf a span {
+  font-weight: 400;
+  font-size: 13px;
+}
+.topic {
+  display: inline-block;
+  background: #e6e4ff;
+  color: #4034a3;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+.typingRule {
+  min-height: 22px;
+  font-size: 13px;
+  margin-top: 8px;
+  color: #524f65;
+}
+.typingRule.blocked {
+  color: #a0300e;
+  font-weight: 700;
+}
+.queue {
+  margin-bottom: 20px;
+  background: #ffdf70;
+}
+.queue span {
+  font-size: 14px;
+}
+@media (max-width: 680px) {
+  .botStrip {
+    padding: 15px;
+  }
+  .botStrip select,
+  .botStrip .primary {
+    flex: 1 1 auto;
+    gap: 7px;
+  }
+  .libraryFilters select {
+    margin: 0;
+  }
+  .libraryFilters button,
+  .libraryFilters select {
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+  .cf .row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}

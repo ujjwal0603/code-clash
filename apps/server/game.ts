@@ -2,6 +2,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { type DB, one, clock, env } from '../../packages/db'
 import { settle, hunt, elo, timely, day } from '../../packages/domain/rules'
 import * as schema from '../../packages/contracts'
+import { botId, chooseCode, targetMs } from './selection'
 import { compilerName } from '../worker/wandbox'
 export class Fault extends Error {
   constructor(
@@ -37,6 +38,7 @@ export const event = (
   ])
 export const cap = () => Math.max(0, Number(env.JUDGE_DAILY_CAP) || 0)
 export async function runtimes(c: DB): Promise<schema.Language[]> {
+  if (compilerName() === 'OnlineCompiler.io') return ['cpp', 'java', 'python3']
   if (compilerName()) return ['cpp', 'java']
   if (!['remote', 'stub'].includes(env.JUDGE_MODE || '')) return []
   const row = await one(
@@ -88,20 +90,27 @@ export async function make(
   last?: string,
   huntLanguage: schema.Language = 'python3',
   pace: schema.Pace = 'rapid',
+  bot?: { fromQueue: boolean; difficulty?: schema.Difficulty },
 ) {
-  await slots(c, ids, ranked ? 'queued' : 'free')
+  const held = await slots(c, ids, ranked || bot?.fromQueue ? 'queued' : 'free')
+  if (bot) {
+    check(!ranked && kind === 'code' && ids.length === 1)
+    if (bot.fromQueue) check(held[0].pace === pace, 'Queue changed')
+  }
   if (kind === 'code') check(await available(c), 'Judge unavailable or quota full', 503)
-  const puzzle = await one(
-    c,
-    `select id,version from puzzles where enabled and kind=$1 and ($1='code' or coalesce(public_spec->>'language','python3')=$3) order by (id=$2) asc,random() limit 1`,
-    kind,
-    last,
-    huntLanguage,
-  )
+  const puzzle =
+    kind === 'code'
+      ? await chooseCode(c, ids, pace, last, bot?.difficulty)
+      : await one(
+          c,
+          `select id,version from puzzles where enabled and kind='bug' and coalesce(public_spec->>'language','python3')=$1 order by (id=$2) asc,random() limit 1`,
+          huntLanguage,
+          last,
+        )
   check(puzzle, 'No puzzles loaded', 503)
   const m = await one(
     c,
-    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language,pace) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6,$7) returning *`,
+    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language,pace,variant,bot_ms) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6,$7,$8,$9) returning *`,
     kind,
     ranked,
     puzzle.id,
@@ -109,9 +118,20 @@ export async function make(
     ranked ? '30 seconds' : '10 minutes',
     huntLanguage,
     pace,
+    puzzle.variant ?? null,
+    bot ? targetMs(pace, puzzle.variant.pub.difficulty) : null,
   )
+  if (bot)
+    await c.query('insert into seats(match_id,player_id,seat_no,ready) values($1,$2,2,true)', [
+      m.id,
+      botId,
+    ])
   for (const [i, id] of ids.entries()) {
-    await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,$3)', [m.id, id, i + 1])
+    await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,$3)', [
+      m.id,
+      id,
+      i + 1,
+    ])
     await c.query(
       "update player_slots set state='matched',match_id=$1,queued_at=null,heartbeat_at=null where player_id=$2",
       [m.id, id],
@@ -132,11 +152,12 @@ async function invite(c: DB, m: Row, id: string) {
   return { matchId: m.id, token: secret }
 }
 type Row = Record<string, any>
-export const lock = (c: DB, mid: string) => one(c, 'select * from matches where id=$1 for update', mid)
+export const lock = (c: DB, mid: string) =>
+  one(c, 'select * from matches where id=$1 for update', mid)
 const players = async (c: DB, mid: string) =>
-  (await c.query('select player_id from seats where match_id=$1 order by player_id', [mid])).rows.map(
-    (x) => String(x.player_id),
-  )
+  (
+    await c.query('select player_id from seats where match_id=$1 order by player_id', [mid])
+  ).rows.map((x) => String(x.player_id))
 export async function finish(c: DB, m: Row, state: string, winner?: string) {
   if (m.finished_at) return
   if (m.kind === 'bug') {
@@ -155,7 +176,7 @@ export async function finish(c: DB, m: Row, state: string, winner?: string) {
     Object.assign(m, row)
     return
   }
-  const ids = await players(c, m.id)
+  const ids = (await players(c, m.id)).filter((id) => id !== botId)
   await slots(c, ids, 'matched')
   if (m.ranked && state === 'FINISHED') {
     const [a, b] = (
@@ -186,7 +207,10 @@ export async function finish(c: DB, m: Row, state: string, winner?: string) {
   }
   await c.query("update player_slots set state='free',match_id=null where match_id=$1", [m.id])
   if (m.reserved)
-    await c.query('update budgets set reserved=reserved-$1 where day=$2', [m.reserved, m.budget_day])
+    await c.query('update budgets set reserved=reserved-$1 where day=$2', [
+      m.reserved,
+      m.budget_day,
+    ])
   await c.query("update attempts set verdict='cancelled' where match_id=$1 and verdict='pending'", [
     m.id,
   ])
@@ -225,8 +249,13 @@ export async function advance(c: DB, m: Row, now: number) {
       [m.id],
     )
   const rows = (
-    await c.query('select type,player_id,verdict from attempts where match_id=$1 order by seq', [m.id])
+    await c.query('select type,player_id,verdict from attempts where match_id=$1 order by seq', [
+      m.id,
+    ])
   ).rows
+  // A timed bot finishes after any human submissions received before its target.
+  if (m.bot_ms && now >= +m.starts_at + m.bot_ms)
+    rows.push({ type: 'final', player_id: botId, verdict: 'pass' })
   const result =
     m.kind === 'bug'
       ? hunt(rows, now, +m.ends_at)
@@ -271,22 +300,25 @@ export async function snapshot(c: DB, m: Row, id: string, online: (id: string) =
     )
   ).rows
   return schema.snapshot.parse({
+    botMs: m.bot_ms,
     huntLanguage: m.hunt_language,
     pace: m.pace,
     elapsedMs:
-      done && m.winner_id
-        ? Number(
-            (
-              await one(
-                c,
-                "select greatest(0,extract(epoch from (received_at-$2::timestamptz))*1000) ms from attempts where match_id=$1 and verdict='pass' and player_id=$3 order by seq limit 1",
-                m.id,
-                m.starts_at,
-                m.winner_id,
-              )
-            )?.ms ?? 0,
-          )
-        : null,
+      done && m.winner_id === botId
+        ? m.bot_ms
+        : done && m.winner_id
+          ? Number(
+              (
+                await one(
+                  c,
+                  "select greatest(0,extract(epoch from (received_at-$2::timestamptz))*1000) ms from attempts where match_id=$1 and verdict='pass' and type!='sample' and player_id=$3 order by seq limit 1",
+                  m.id,
+                  m.starts_at,
+                  m.winner_id,
+                )
+              )?.ms ?? 0,
+            )
+          : null,
     languages: m.kind === 'code' ? await runtimes(c) : [],
     id: m.id,
     kind: m.kind,
@@ -299,10 +331,10 @@ export async function snapshot(c: DB, m: Row, id: string, online: (id: string) =
     deadline: +m.ready_deadline,
     winnerId: m.winner_id,
     next: m.successor,
-    puzzle: p?.public_spec,
+    puzzle: p ? (m.variant?.pub ?? p.public_spec) : undefined,
     correctId: p?.correct ?? undefined,
-    explanation: p?.explanation ?? undefined,
-    seats: seats.map((s) => ({ ...s, connected: online(s.id) })),
+    explanation: done ? (m.variant?.priv?.explanation ?? p?.explanation) : undefined,
+    seats: seats.map((s) => ({ ...s, connected: s.id === botId || online(s.id) })),
     attempts,
   })
 }
@@ -356,7 +388,16 @@ export async function command(
   key: string,
   online: (id: string) => boolean,
 ) {
-  if (path === 'daily' || path === 'daily/answers') return daily(c, id, path === 'daily' ? null : body)
+  if (path === 'daily' || path === 'daily/answers')
+    return daily(c, id, path === 'daily' ? null : body)
+  if (path === 'rooms/bot') {
+    const { pace, fromQueue, difficulty } = schema.botRequest.parse(body)
+    const trial = await make(c, [id], 'code', false, undefined, 'python3', pace, {
+      fromQueue,
+      difficulty,
+    })
+    return { matchId: trial.id }
+  }
   if (path === 'rooms') {
     const data = schema.create.parse(body)
     return invite(
@@ -404,6 +445,16 @@ export async function command(
       target,
       id,
     ])
+    if (m.kind === 'code') {
+      const choice = await chooseCode(c, await players(c, target), m.pace)
+      check(choice, 'No puzzles loaded', 503)
+      await c.query('update matches set puzzle_id=$2,puzzle_version=$3,variant=$4 where id=$1', [
+        target,
+        choice.id,
+        choice.version,
+        choice.variant,
+      ])
+    }
     await event(c, id, 'claimed', target, digest)
   } else if (action === 'invite') {
     schema.empty.parse(body)
@@ -411,14 +462,16 @@ export async function command(
     return invite(c, m, id)
   } else if (action === 'cancel') {
     schema.empty.parse(body)
-    check(['WAITING', 'COUNTDOWN'].includes(m.state))
+    check(['WAITING', 'COUNTDOWN'].includes(m.state) || (m.bot_ms && m.state === 'ACTIVE'))
     await finish(c, m, 'CANCELLED')
   } else if (action === 'ready') {
     schema.empty.parse(body)
     if (seat.ready) return { matchId: target }
     check(m.state === 'WAITING')
     await c.query('update seats set ready=true where match_id=$1 and player_id=$2', [target, id])
-    if ((await one(c, 'select count(*) n from seats where match_id=$1 and ready', target)).n === '2') {
+    if (
+      (await one(c, 'select count(*) n from seats where match_id=$1 and ready', target)).n === '2'
+    ) {
       if (m.kind === 'code') {
         check(await available(c), 'Judge unavailable', 503)
         await c.query('insert into budgets(day) values(current_date) on conflict do nothing')
@@ -432,7 +485,9 @@ export async function command(
           'Quota exhausted',
           503,
         )
-        await c.query('update matches set reserved=16,budget_day=current_date where id=$1', [target])
+        await c.query('update matches set reserved=16,budget_day=current_date where id=$1', [
+          target,
+        ])
       }
       await c.query("update matches set state='COUNTDOWN',starts_at=$2,ends_at=$3 where id=$1", [
         target,
@@ -442,7 +497,7 @@ export async function command(
     }
   } else if (action === 'rematch') {
     schema.empty.parse(body)
-    check(!m.ranked && ['FINISHED', 'VOID'].includes(m.state) && !m.successor)
+    check(!m.ranked && !m.bot_ms && ['FINISHED', 'VOID'].includes(m.state) && !m.successor)
 
     await slots(c, [id])
     await c.query('update seats set rematch_vote=true where match_id=$1 and player_id=$2', [
@@ -464,6 +519,7 @@ export async function command(
     }
   } else {
     check(m.state === 'ACTIVE' && timely(now, +m.starts_at, +m.ends_at), 'Round closed')
+    check(!m.bot_ms || now < +m.starts_at + m.bot_ms, 'Bot target reached')
     const type = action === 'answers' ? 'patch' : action === 'runs' ? 'sample' : 'final'
     check((type === 'patch') === (m.kind === 'bug'), 'Wrong mode', 400)
     const mine = (
@@ -528,7 +584,12 @@ export async function command(
     await c.query('update matches set next_seq=next_seq+1,version=version+1 where id=$1', [target])
     if (type === 'patch') m.dirty = true
     await advance(c, m, now)
-    return { matchId: target, attemptId: a.id, seq: m.next_seq, status: source ? 'pending' : 'locked' }
+    return {
+      matchId: target,
+      attemptId: a.id,
+      seq: m.next_seq,
+      status: source ? 'pending' : 'locked',
+    }
   }
   await c.query('update matches set version=version+1 where id=$1', [target])
   return { matchId: target }

@@ -6,6 +6,14 @@ A multiplayer debugging arcade for two browsers. Play 90-second Bug Hunt or the 
 
 See the [Railway Free setup for guest rooms](docs/RAILWAY.md) or the [Render deployment and custom domain guide](docs/RENDER.md). Use **How to play** in the header to try the editor, and **Explore Elo** to simulate a matchup. Guest Bug Hunts work in Python, C++ and Java without any keys. Ranked Code Duels require a passkey or an enabled identity provider, an active judge and an enabled queue. See [online duel settings](docs/RAILWAY.md#online-duels). Never run submitted programs on the web host.
 
+## Adaptive duels and practice
+
+Ranked and friendly code duels use the average Elo of both players on the selected clock. Easy is below 1300, Medium is 1300 through 1599 and Hard starts at 1600. The server prefers unseen tasks, then the least recently finished task. A generated match stores one prompt, samples and private tests in PostgreSQL so both players and the judge see a consistent problem after reconnects.
+
+Play bot starts an unrated time trial at a chosen difficulty. After 15 seconds the ranked queue also offers a switch to Tempo Bot. The server checks the player slot under a lock so an existing human pairing wins a race with that switch. Tempo has a simulated finish time, no login and no rating. Submissions received before its target keep priority while the compiler returns a verdict.
+
+The editor blocks copying, cutting, pasting and dropping code on the client. This is a fair-play aid. The server cannot determine whether a submission was typed by hand. The production runner supports Python 3, C++ and Java. Avoid secrets in all submissions.
+
 ## This Windows installation
 
 From a PowerShell terminal, when the app is stopped, run the following.

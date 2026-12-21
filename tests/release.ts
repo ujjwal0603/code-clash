@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { env, pool } from '../packages/db'
 import pg from 'pg'
+import { templates } from '../content/private/challenges'
 const url = new URL(env.DATABASE_URL!)
 if (!['127.0.0.1', 'localhost'].includes(url.hostname) || env.NODE_ENV === 'production')
   throw Error('Local development only')
@@ -34,7 +35,10 @@ try {
   run('packages/db/setup.ts', 'migrate')
   run('scripts/production-seed.ts')
   run('scripts/production-seed.ts')
-  assert.equal((await db.query('select count(*) from puzzles')).rows[0].count, '30')
+  assert.equal(
+    (await db.query('select count(*) from puzzles')).rows[0].count,
+    String(30 + templates.length),
+  )
   const server = spawn(process.execPath, ['--import', 'tsx', 'apps/server/index.ts'], {
     env:
       process.env.TEST_RAILWAY === '1'

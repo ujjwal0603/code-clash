@@ -7,8 +7,11 @@ await tx(async (c) => {
     await c.query('create table if not exists migrations(name text primary key)')
     for (const f of readdirSync('packages/db/migrations').sort()) {
       if (
-        (await c.query('insert into migrations values($1) on conflict do nothing returning name', [f]))
-          .rowCount
+        (
+          await c.query('insert into migrations values($1) on conflict do nothing returning name', [
+            f,
+          ])
+        ).rowCount
       )
         await c.query(readFileSync('packages/db/migrations/' + f, 'utf8'))
     }
@@ -19,6 +22,7 @@ await tx(async (c) => {
       ? JSON.parse(readFileSync(env.CONTENT_PATH, 'utf8'))
       : [
           ...(await import('../../content/private/seed')).data,
+          ...(await import('../../content/private/challenges')).templates,
           ...(await import('../../content/private/hunts')).extraHunts,
         ]
     for (const p of data) {

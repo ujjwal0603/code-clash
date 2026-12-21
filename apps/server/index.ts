@@ -1,4 +1,5 @@
 import Fastify from 'fastify'
+import { practice } from './practice'
 import { Server } from 'socket.io'
 import { resolve } from 'node:path'
 import { ZodError } from 'zod'
@@ -229,6 +230,7 @@ app.route({
       check(puzzles.rowCount, 'No playable puzzles loaded', 503)
       return { ok: true }
     }
+    if (path === 'practice' && !write) return practice()
     if (path === 'capabilities' && !write) {
       const judge = await tx(available),
         github = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET)
@@ -313,7 +315,7 @@ app.route({
       return { ...player, ...slot, ...stats }
     }
     const game = write
-      ? /^(rooms(\/join|\/[^/]+\/invite)?|matches\/[^/]+\/(ready|cancel|answers|rematch|runs|submissions)|daily\/answers)$/.test(
+      ? /^(rooms(\/bot|\/join|\/[^/]+\/invite)?|matches\/[^/]+\/(ready|cancel|answers|rematch|runs|submissions)|daily\/answers)$/.test(
           path,
         )
       : /^(matches\/[^/]+|daily)$/.test(path)
@@ -359,7 +361,8 @@ app.route({
     })
     if (write && result.matchId)
       void notify(result.matchId).catch(() => console.warn('Snapshot hint deferred'))
-    if (write && path === 'queue') io.to('p' + id).emit('queue.changed', {})
+    if (write && (path === 'queue' || path === 'rooms/bot'))
+      io.to('p' + id).emit('queue.changed', {})
     if (/\/(runs|submissions)$/.test(path)) res.code(202)
     return result
   },
@@ -402,7 +405,7 @@ async function sweep() {
     )
       pump()
     const due = await pool.query(
-      `select id,kind from matches where finished_at is null and (dirty or case state when 'WAITING' then ready_deadline when 'COUNTDOWN' then starts_at when 'ACTIVE' then ends_at else settle_until end<=clock_timestamp() or exists(select 1 from attempts a where match_id=matches.id and verdict='pending' and received_at<now()-interval '25 seconds')) limit 100`,
+      `select id,kind from matches where finished_at is null and (dirty or case state when 'WAITING' then ready_deadline when 'COUNTDOWN' then starts_at when 'ACTIVE' then coalesce(starts_at+bot_ms*interval '1 millisecond',ends_at) else settle_until end<=clock_timestamp() or exists(select 1 from attempts a where match_id=matches.id and verdict='pending' and received_at<now()-interval '25 seconds')) limit 100`,
     )
     for (const { id, kind } of due.rows) {
       await tx(async (c) => {

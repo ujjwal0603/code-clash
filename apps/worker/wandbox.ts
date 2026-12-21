@@ -16,7 +16,8 @@ export async function evaluate(
   fixture: { input: string; expected: string },
   sample: boolean,
 ): Promise<Result> {
-  if (language !== 'cpp' && language !== 'java') return { verdict: 'error' }
+  const python = language === 'python3' && compilerName() === 'OnlineCompiler.io'
+  if (!python && language !== 'cpp' && language !== 'java') return { verdict: 'error' }
   // The provider compiles prog.java. Keep the user's Main entry point package-private.
   const code =
     language === 'java' ? source.replace(/\bpublic\s+class\s+Main\b/g, 'class Main') : source
@@ -40,7 +41,11 @@ export async function evaluate(
       },
       body: JSON.stringify(
         online
-          ? { compiler: language === 'cpp' ? 'g++-15' : 'openjdk-25', code, input: fixture.input }
+          ? {
+              compiler: python ? 'python-3.14' : language === 'cpp' ? 'g++-15' : 'openjdk-25',
+              code,
+              input: fixture.input,
+            }
           : { compiler, code, stdin: fixture.input, save: false },
       ),
     })
@@ -86,7 +91,7 @@ export async function evaluate(
       feedback: sample ? data.program_output.slice(0, 1024) : undefined,
     }
   }
-  let result = await run(compilers[language])
+  let result = await run(python ? 'python-3.14' : compilers[language as keyof typeof compilers])
   if (result.verdict === 'infrastructure' && language === 'java' && !signal.aborted)
     result = await run('openjdk-jdk-22+36')
   return result.verdict === 'infrastructure' ? { verdict: 'error' } : result

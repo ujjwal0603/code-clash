@@ -8,7 +8,7 @@ export async function claim(c: DB, limit: number, leaseSeconds = 7) {
   )
   const job = await one(
     c,
-    `select j.*,a.match_id,a.language,a.type,a.received_at,s.source,p.private_spec->a.type fixture from judge_jobs j
+    `select j.*,a.match_id,a.language,a.type,a.received_at,s.source,coalesce(m.variant->'priv',p.private_spec)->a.type fixture from judge_jobs j
  join attempts a on a.id=j.attempt_id join submissions s on s.attempt_id=a.id join matches m on m.id=a.match_id join puzzles p on p.id=m.puzzle_id and p.version=m.puzzle_version
  where j.status!='done' and a.verdict='pending' and j.available_at<=clock_timestamp() and (j.lease_until is null or j.lease_until<clock_timestamp())
  and (j.dispatched_at is not null or $1) and a.received_at>clock_timestamp()-interval '25 seconds' and m.finished_at is null

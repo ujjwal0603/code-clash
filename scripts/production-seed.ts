@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { duels, hunts, tasks } from '../content/private/seed'
+import { templates } from '../content/private/challenges'
 import { extraHunts } from '../content/private/hunts'
 import { config } from 'dotenv'
 config({ quiet: true })
@@ -56,7 +57,11 @@ else {
   })
   const dir = mkdtempSync(join(tmpdir(), 'codeclash-')),
     file = join(dir, randomUUID() + '.json')
-  writeFileSync(file, JSON.stringify([...bugs, ...code]), { mode: 0o600 })
+  writeFileSync(
+    file,
+    JSON.stringify([...bugs, ...code, ...templates.map((p) => ({ ...p, id: uid(p.id) }))]),
+    { mode: 0o600 },
+  )
   try {
     run(file)
   } finally {

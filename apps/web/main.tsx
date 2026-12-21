@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { io, type Socket } from 'socket.io-client'
 import {
+  Bot,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -24,6 +25,8 @@ import {
 import {
   language,
   languageNames,
+  levelFor,
+  type Difficulty,
   type Language,
   snapshot,
   type Match,
@@ -127,6 +130,7 @@ function App() {
   )
   const points = pace === 'blitz' ? me?.blitz_rating : me?.rating
   const games = pace === 'blitz' ? me?.blitz_games : me?.games
+  const [botLevel, chooseLevel] = useState<Difficulty | 'Auto'>('Auto')
   const mode = pace === 'blitz' ? 'Blitz' : 'Rapid'
   useEffect(() => {
     if (!caps.retryAfter) return
@@ -281,7 +285,9 @@ function App() {
     : phase === 'COUNTDOWN'
       ? match?.startsAt
       : live
-        ? match?.endsAt
+        ? match?.botMs && match.startsAt
+          ? match.startsAt + match.botMs
+          : match?.endsAt
         : null
   const left = Math.max(0, Math.ceil(((due || 0) - now) / 1000))
   useEffect(() => {
@@ -338,6 +344,20 @@ function App() {
       show('daily')
       open('')
     }
+    if (action === 'bot' || action === 'fallback') {
+      const fromQueue = action === 'fallback'
+      try {
+        const r = await api('rooms/bot', {
+          pace,
+          fromQueue,
+          ...(!fromQueue && botLevel !== 'Auto' ? { difficulty: botLevel } : {}),
+        })
+        enter(r.matchId)
+      } catch (e) {
+        if (fromQueue) await restore()
+        throw e
+      }
+    }
     if (action === 'queue') {
       await api('queue', { pace })
       home()
@@ -361,7 +381,7 @@ function App() {
     </label>
   )
   const mine = match?.seats.find((s) => s.id === me?.id)
-  const wait = me?.queuedAt ? Math.floor((now - Date.parse(me.queuedAt)) / 1000) : 0
+  const wait = me?.queuedAt ? Math.max(0, Math.floor((now - Date.parse(me.queuedAt)) / 1000)) : 0
   const listPage = async (which: string, n = 0) => {
     rows(
       await api(
@@ -469,7 +489,16 @@ function App() {
         )}
         {me?.state === 'queued' && !current.current && (
           <div className="queue">
-            {mode} · Finding a rival · {wait}s{' '}
+            <strong>
+              {mode} · Finding a rival · {wait}s
+            </strong>
+            {wait >= 15 ? (
+              <button className="paper" disabled={busy} onClick={() => action('fallback')}>
+                <Bot /> Switch to bot · Unrated
+              </button>
+            ) : (
+              <span>Bot available in {15 - wait}s</span>
+            )}
             {wait >= 30 && screen !== 'daily' && (
               <button onClick={() => action('daily')}>Play daily</button>
             )}
@@ -641,7 +670,7 @@ function App() {
               <p>
                 {caps.ranked
                   ? me?.verified
-                    ? 'First correct submission wins'
+                    ? levelFor(points ?? 1200) + ' range · First correct submission wins'
                     : 'Sign in to join the queue'
                   : !caps.judge
                     ? 'Ranked duels need an active judge.'
@@ -657,11 +686,39 @@ function App() {
                 <LockKeyhole />
               )}
             </section>
+            {caps.judge && me?.state !== 'queued' && (
+              <section className="botStrip">
+                <span className="botFace">
+                  <Bot aria-hidden="true" />
+                </span>
+                <div>
+                  <strong>Race Tempo Bot</strong>
+                  <p>A timed practice duel · {mode} · No Elo changes</p>
+                </div>
+                <select
+                  aria-label="Bot difficulty"
+                  value={botLevel}
+                  onChange={(e) => chooseLevel(e.target.value as Difficulty | 'Auto')}
+                >
+                  <option value="Auto">Auto · {levelFor(points ?? 1200)}</option>
+                  {['Easy', 'Medium', 'Hard'].map((level) => (
+                    <option key={level}>{level}</option>
+                  ))}
+                </select>
+                <button
+                  className="primary"
+                  disabled={!loaded || busy}
+                  onClick={() => (me ? action('bot') : open('bot'))}
+                >
+                  Play bot <ArrowRight />
+                </button>
+              </section>
+            )}
             <Practice rating={points ?? 1200} />
             <footer>
               <Gamepad2 />{' '}
               {me?.verified
-                ? 'C++ and Java share a ladder. Blitz and Rapid each have their own Elo.'
+                ? 'All languages share a ladder. Blitz and Rapid each have their own Elo.'
                 : 'Clearing cookies ends access to a guest profile.'}
               <a className="privacy" href="/privacy.html">
                 Privacy policy
@@ -716,11 +773,13 @@ function App() {
           <article>
             <div className="row">
               <small>
-                {match.ranked
-                  ? 'RANKED · ' + match.pace.toUpperCase()
-                  : match.kind === 'bug'
-                    ? 'BUG HUNT · ' + languageNames[match.huntLanguage]
-                    : 'CODE DUEL · ' + match.pace.toUpperCase()}{' '}
+                {match.botMs
+                  ? 'BOT PRACTICE · UNRATED · ' + match.pace.toUpperCase()
+                  : match.ranked
+                    ? 'RANKED · ' + match.pace.toUpperCase()
+                    : match.kind === 'bug'
+                      ? 'BUG HUNT · ' + languageNames[match.huntLanguage]
+                      : 'CODE DUEL · ' + match.pace.toUpperCase()}{' '}
                 / {phase}
               </small>
               <b className="timer">
@@ -747,7 +806,9 @@ function App() {
                       </b>
                     )}
                     <span>
-                      {s && (s.connected ? '● Online' : '○ Away')}
+                      {match.botMs && n === 2
+                        ? 'Simulated opponent'
+                        : s && (s.connected ? '● Online' : '○ Away')}
                       {s &&
                         (s.voted
                           ? ' · Rematch requested'
@@ -762,6 +823,21 @@ function App() {
                 )
               })}
             </div>
+            {match.botMs && !done && (
+              <div className="botInfo">
+                <Bot />
+                <span>
+                  Beat Tempo’s {Math.floor(match.botMs / 60000)}:
+                  {String((match.botMs / 1000) % 60).padStart(2, '0')} target. Submit a correct
+                  solution before the timer runs out.
+                </span>
+                {live && (
+                  <button disabled={busy} onClick={() => void act(() => send('cancel'))}>
+                    End practice
+                  </button>
+                )}
+              </div>
+            )}
             {waiting && (
               <>
                 <h2>{match.seats.length === 1 ? 'Invite your rival' : 'Ready to play?'}</h2>
@@ -826,7 +902,12 @@ function App() {
                         : 'Draw'}
                 </h2>
                 <div className="actions">
-                  {(phase !== 'CANCELLED' || match.ranked) &&
+                  {match.botMs ? (
+                    <button className="primary" disabled={busy} onClick={() => action('bot')}>
+                      New bot duel
+                    </button>
+                  ) : (
+                    (phase !== 'CANCELLED' || match.ranked) &&
                     (match.ranked ? (
                       <button className="primary" onClick={() => action('queue')}>
                         Queue again
@@ -840,7 +921,8 @@ function App() {
                         <RotateCw />
                         {mine?.voted ? 'Rematch requested' : 'Rematch'}
                       </button>
-                    ))}
+                    ))
+                  )}
                   <button className="paper" onClick={home}>
                     Back to arcade
                   </button>
@@ -869,7 +951,12 @@ function App() {
                 )}
                 {match.elapsedMs != null && match.kind === 'code' && (
                   <p>
-                    <b>First accepted solution</b> · {(match.elapsedMs / 1000).toFixed(2)} seconds
+                    <b>
+                      {match.botMs && match.winnerId !== me?.id
+                        ? 'Bot target'
+                        : 'First accepted solution'}
+                    </b>{' '}
+                    · {(match.elapsedMs / 1000).toFixed(2)} seconds
                   </p>
                 )}
                 <p>{match.explanation}</p>
@@ -916,9 +1003,11 @@ function App() {
                   </>
                 ) : (
                   <>
-                    {r.kind === 'bug'
-                      ? 'Bug Hunt'
-                      : (r.pace === 'blitz' ? 'Blitz' : 'Rapid') + ' Code Duel'}{' '}
+                    {r.bot
+                      ? 'Bot practice · ' + (r.pace === 'blitz' ? 'Blitz' : 'Rapid')
+                      : r.kind === 'bug'
+                        ? 'Bug Hunt'
+                        : (r.pace === 'blitz' ? 'Blitz' : 'Rapid') + ' Code Duel'}{' '}
                     · {r.outcome} ·{' '}
                     {r.delta != null && (
                       <b>
@@ -958,17 +1047,19 @@ function App() {
             <X />
           </button>
           <h2>
-            {dialog === 'signin'
-              ? 'Sign in to CodeClash'
-              : dialog === 'rating'
-                ? 'How ratings work'
-                : dialog === 'tour'
-                  ? 'Your first match'
-                  : dialog === 'join'
-                    ? 'Join a room'
-                    : dialog === 'daily'
-                      ? 'Daily Bug'
-                      : 'Code Duel'}
+            {dialog === 'bot'
+              ? 'Race Tempo Bot'
+              : dialog === 'signin'
+                ? 'Sign in to CodeClash'
+                : dialog === 'rating'
+                  ? 'How ratings work'
+                  : dialog === 'tour'
+                    ? 'Your first match'
+                    : dialog === 'join'
+                      ? 'Join a room'
+                      : dialog === 'daily'
+                        ? 'Daily Bug'
+                        : 'Code Duel'}
           </h2>
           {dialog === 'signin' ? (
             <React.Suspense fallback={<p>Opening sign-in…</p>}>
@@ -998,6 +1089,12 @@ function App() {
                 same problem in your preferred languages. You can run five samples and submit three
                 times. An earlier correct submission wins even if its result arrives later.
               </p>
+              <p>
+                <b>Ranked play.</b> Blitz and Rapid use separate ratings. The pair’s average selects
+                Easy below 1300, Medium from 1300 to 1599 and Hard from 1600. After 15 seconds you
+                can leave the queue to race Tempo Bot without changing Elo.
+              </p>
+              <p>Type your own code. The editor blocks copy, cut, paste and drag-and-drop.</p>
               <div className="actions">
                 <button
                   className="primary"
@@ -1046,6 +1143,12 @@ function App() {
                 action(dialog)
               }}
             >
+              {dialog === 'bot' && (
+                <p>
+                  {mode} · {botLevel === 'Auto' ? levelFor(points ?? 1200) : botLevel} · Unrated.
+                  Enter a nickname to practise against a timed bot.
+                </p>
+              )}
               {!me && signin}
               {nick}
               {dialog === 'join' && (
@@ -1063,7 +1166,9 @@ function App() {
                   ? 'Join game'
                   : dialog === 'daily'
                     ? 'Play daily'
-                    : 'Create duel'}{' '}
+                    : dialog === 'bot'
+                      ? 'Start practice'
+                      : 'Create duel'}{' '}
                 <ArrowRight />
               </button>
             </form>

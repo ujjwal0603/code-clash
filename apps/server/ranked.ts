@@ -72,7 +72,7 @@ export async function extras(
     ).rows
   return (
     await c.query(
-      `select m.kind,m.ranked,m.pace,m.finished_at,r.delta,r.after,case when m.state='VOID' then 'Void' when m.winner_id is null then 'Draw' when m.winner_id=$1 then 'Win' else 'Loss' end outcome from seats s join matches m on m.id=s.match_id left join rating_events r on r.match_id=m.id and r.player_id=s.player_id where s.player_id=$1 and m.state in ('FINISHED','VOID') order by m.finished_at desc,m.id limit 50 offset $2`,
+      `select m.kind,m.ranked,m.bot_ms is not null bot,m.pace,m.finished_at,r.delta,r.after,case when m.state='VOID' then 'Void' when m.winner_id is null then 'Draw' when m.winner_id=$1 then 'Win' else 'Loss' end outcome from seats s join matches m on m.id=s.match_id left join rating_events r on r.match_id=m.id and r.player_id=s.player_id where s.player_id=$1 and m.state in ('FINISHED','VOID') order by m.finished_at desc,m.id limit 50 offset $2`,
       [id, offset],
     )
   ).rows
@@ -103,7 +103,9 @@ export async function matchmake(): Promise<string[]> {
       const b = q
         .filter(
           (b) =>
-            b !== a && a.pace === b.pace && gap(b) <= Math.min(windowFor(+a.wait), windowFor(+b.wait)),
+            b !== a &&
+            a.pace === b.pace &&
+            gap(b) <= Math.min(windowFor(+a.wait), windowFor(+b.wait)),
         )
         .sort((l, r) => repeat(l) - repeat(r) || gap(l) - gap(r) || r.wait - l.wait)[0]
       if (!b) continue
