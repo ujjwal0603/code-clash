@@ -4,7 +4,17 @@ import { resolve } from 'node:path'
 import { ZodError } from 'zod'
 import { pool, env, tx, one, clock, type DB } from '../../packages/db'
 import * as s from '../../packages/contracts'
-import { Fault, check, token, command, lock, advance, available, runtimes, retryAfter } from './game'
+import {
+  Fault,
+  check,
+  token,
+  command,
+  lock,
+  advance,
+  available,
+  runtimes,
+  retryAfter,
+} from './game'
 import { createHmac } from 'node:crypto'
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { googleEnabled, googleLogin } from './google'
@@ -158,11 +168,11 @@ io.on('connection', (socket) => {
 app.addHook('onRequest', async (req, res) => {
   res
     .header('X-Content-Type-Options', 'nosniff')
-    .header('Referrer-Policy', 'no-referrer')
+    .header('Referrer-Policy', googleButton() ? 'strict-origin' : 'no-referrer')
     .header(
       'Content-Security-Policy',
       (googleButton()
-        ? "script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; "
+        ? "img-src 'self' data:; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; "
         : '') +
         "default-src 'self'; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     )
@@ -206,7 +216,11 @@ app.route({
     const k = sign(cookie(req.headers.cookie))
     if (!write) limit('read' + req.ip, 12000)
     if (write) {
-      check(req.headers.origin === origin && req.headers['x-codeclash'] === '1', 'Invalid origin', 403)
+      check(
+        req.headers.origin === origin && req.headers['x-codeclash'] === '1',
+        'Invalid origin',
+        403,
+      )
       limit('ip' + req.ip, 2400)
     }
     if (path === 'health/live' && !write) return { ok: true }
@@ -238,7 +252,12 @@ app.route({
     }
     if (path === 'auth/verify' && method === 'POST') {
       limit('verify' + req.ip, 120)
-      const auth = await authenticate(cookie(req.headers.cookie, 'challenge'), req.body, origin, sign)
+      const auth = await authenticate(
+        cookie(req.headers.cookie, 'challenge'),
+        req.body,
+        origin,
+        sign,
+      )
       const v = await tx((c) => login(c, auth.name, auth.provider, k))
       revoke(k)
       res.header('Set-Cookie', [setCookie(v), setCookie('', 'challenge', 0)])
@@ -354,7 +373,8 @@ async function notifyAttempts(mid: string) {
     "select player_id,id from attempts where match_id=$1 and type!='patch' and verdict!='pending'",
     [mid],
   )
-  for (const a of attempts.rows) io.to('p' + a.player_id).emit('attempt.updated', { attemptId: a.id })
+  for (const a of attempts.rows)
+    io.to('p' + a.player_id).emit('attempt.updated', { attemptId: a.id })
 }
 let busy = false
 async function sweep() {

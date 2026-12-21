@@ -10,6 +10,7 @@ const keys = [
   ...[
     'DATABASE_URL',
     'JUDGE_AUTH_TOKEN',
+    'ONLINECOMPILER_KEY',
     'GOOGLE_CLIENT_SECRET',
     'PILOT_CONTENT_KEY',
     'GITHUB_CLIENT_SECRET',

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy · CodeClash</title>
+    <link rel="icon" href="/mark.svg" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #191923;
+        font:
+          1rem/1.6 'Segoe UI',
+          Arial,
+          sans-serif;
+        background: radial-gradient(#d8d6cc 0.9px, transparent 1px) 0 0/18px 18px #f5f3e9;
+      }
+      main {
+        max-width: 48rem;
+        margin: 2rem auto 4rem;
+        padding: 0 1.2rem;
+      }
+      article {
+        background: #fffdf4;
+        border: 2px solid;
+        border-radius: 16px;
+        padding: clamp(1.2rem, 5vw, 3rem);
+        box-shadow: 5px 5px #191923;
+      }
+      a {
+        color: #154d84;
+        font-weight: 700;
+        text-underline-offset: 3px;
+      }
+      a:focus-visible {
+        outline: 3px solid #057679;
+        outline-offset: 3px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: inherit;
+        font-size: 1.45rem;
+        text-decoration: none;
+        margin-bottom: 1.2rem;
+      }
+      h1,
+      h2 {
+        line-height: 1.16;
+        letter-spacing: -0.025em;
+      }
+      h1 {
+        font-size: clamp(2rem, 6vw, 3rem);
+        margin: 0 0 1rem;
+      }
+      h2 {
+        font-size: 1.28rem;
+        margin: 1.7rem 0 0;
+      }
+      p {
+        margin: 0.55rem 0 0;
+      }
+      aside {
+        padding: 1rem;
+        border: 2px solid;
+        border-radius: 10px;
+        background: #fff0a5;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="brand" href="/"><img src="/mark.svg" width="38" height="38" alt="" />CodeClash</a>
+      <article>
+        <h1>Privacy policy</h1>
+        <aside>
+          You can play a friend as a guest. Ranked games require a Google sign-in or a passkey so
+          that your results stay with the same player.
+        </aside>
+        <h2>Signing in with Google</h2>
+        <p>
+          When you open sign-in, CodeClash loads Google Identity Services. Google can send a signed
+          ID token with your account identifier, name, email and profile picture. Our server
+          verifies the token and stores the Google account identifier to recognize you on future
+          visits. It generates a player name for you. The player record does not store your Google
+          name, email, picture or token.
+        </p>
+        <p>
+          Railway hosts the server and PostgreSQL database that process this information. CodeClash
+          uses Google account data only for authentication and linking game progress. We do not sell
+          it, use it for advertising, or send it to players or the compiler.
+        </p>
+        <h2>Passkeys, guests and sessions</h2>
+        <p>
+          With a passkey, we store your nickname, credential ID, public key and sign-in counter.
+          Your device manages the private key. A guest session links a nickname to a player record.
+          A session cookie keeps you signed in for up to 14 days. Logging out revokes that session.
+          Your browser also keeps temporary data such as invites, game settings and editor drafts in
+          the current tab.
+        </p>
+        <h2>Matches and rankings</h2>
+        <p>
+          We keep player records, game results, attempts, verdicts, feedback and rating history to
+          run matches and show progress. These records have no automatic deletion date. Opponents
+          can see your player name, game status and result. Other players can see ranked names,
+          ratings and games played on the leaderboard.
+        </p>
+        <h2>Running code</h2>
+        <p>
+          Run and Submit send source code, the selected language and test input to
+          <a href="https://onlinecompiler.io/">OnlineCompiler.io</a> for execution. Keep passwords,
+          API keys and personal information out of code and program output. The compiler service
+          handles its own copies under its policies. CodeClash removes source from the judging queue
+          when it records a verdict. Unfinished submissions expire after 24 hours and are removed
+          during cleanup. Saved feedback can contain output or compiler messages.
+        </p>
+        <h2>Managing your data</h2>
+        <p>
+          You can remove CodeClash in your
+          <a href="https://myaccount.google.com/connections">Google account connections</a>.
+          Disconnecting Google or clearing cookies leaves past games in the database. For access or
+          deletion requests, contact the developer at the support address shown in the Google
+          sign-in screen. Include your player name and keep credentials private.
+        </p>
+        <p><a href="/">Back to CodeClash</a></p>
+      </article>
+    </main>
+  </body>
+</html>

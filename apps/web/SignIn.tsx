@@ -70,7 +70,8 @@ export default function SignIn({
     lock(true)
     warn('')
     try {
-      if (!window.PublicKeyCredential) throw Error('Use a browser that supports passkeys over HTTPS.')
+      if (!window.PublicKeyCredential)
+        throw Error('Use a browser that supports passkeys over HTTPS.')
       if (kind === 'register' && !/^[a-zA-Z0-9_-]{3,20}$/.test(name.trim()))
         throw Error('Use 3–20 letters, numbers, underscores or hyphens.')
       const optionsJSON = await api('auth/challenge', {
@@ -96,7 +97,18 @@ export default function SignIn({
   return (
     <div className="account">
       <p>Save your rating across matches. Use the same sign-in method each time.</p>
-      {google && <div ref={mount} />}
+      {google && (
+        <>
+          <small>
+            We save your Google account ID to reconnect you to your rating. Other players see a
+            generated nickname.{' '}
+            <a className="privacy" href="/privacy.html" target="_blank" rel="noopener noreferrer">
+              Privacy policy
+            </a>
+          </small>
+          <div ref={mount} />
+        </>
+      )}
       {passkeys && (
         <>
           <button className="paper" disabled={busy} onClick={() => void enter('login')}>

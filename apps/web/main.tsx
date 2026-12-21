@@ -530,7 +530,8 @@ function App() {
                 </span>
                 {me.verified ? (
                   <span>
-                    {me.ranked_wins} ranked wins · {games! < 5 ? games + ' / 5 placements' : 'Rated'}
+                    {me.ranked_wins} ranked wins ·{' '}
+                    {games! < 5 ? games + ' / 5 placements' : 'Rated'}
                   </span>
                 ) : (
                   signin
@@ -661,7 +662,10 @@ function App() {
               <Gamepad2 />{' '}
               {me?.verified
                 ? 'C++ and Java share a ladder. Blitz and Rapid each have their own Elo.'
-                : 'Guest progress stays in this browser. Clearing cookies resets it.'}
+                : 'Clearing cookies ends access to a guest profile.'}
+              <a className="privacy" href="/privacy.html">
+                Privacy policy
+              </a>
             </footer>
           </>
         )}
@@ -688,7 +692,9 @@ function App() {
               correct={daily.correctId}
               disabled={!!daily.answer || busy}
               select={(patchId) =>
-                void act(async () => setDaily(await api('daily/answers', { day: daily.day, patchId })))
+                void act(async () =>
+                  setDaily(await api('daily/answers', { day: daily.day, patchId })),
+                )
               }
             />
             {daily.answer && (
@@ -876,7 +882,9 @@ function App() {
                   compiler={caps.compiler}
                   player={me.id}
                   busy={busy}
-                  send={(path, source, lang) => void act(() => send(path, { source, language: lang }))}
+                  send={(path, source, lang) =>
+                    void act(() => send(path, { source, language: lang }))
+                  }
                 />
               </React.Suspense>
             )}
@@ -924,7 +932,9 @@ function App() {
               </p>
             ))}
             {page > 0 && <button onClick={() => listPage(screen, page - 50)}>Previous</button>}
-            {list.length === 50 && <button onClick={() => listPage(screen, page + 50)}>Next</button>}
+            {list.length === 50 && (
+              <button onClick={() => listPage(screen, page + 50)}>Next</button>
+            )}
           </article>
         )}
       </main>
@@ -984,9 +994,9 @@ function App() {
                 answer. After the round, compare results and vote for a rematch.
               </p>
               <p>
-                <b>Code Duel</b> gives you 3 minutes in Blitz or 10 minutes in Rapid to solve the same
-                problem in your preferred languages. You can run five samples and submit three times.
-                An earlier correct submission wins even if its result arrives later.
+                <b>Code Duel</b> gives you 3 minutes in Blitz or 10 minutes in Rapid to solve the
+                same problem in your preferred languages. You can run five samples and submit three
+                times. An earlier correct submission wins even if its result arrives later.
               </p>
               <div className="actions">
                 <button
@@ -1004,8 +1014,8 @@ function App() {
               </div>
               {!signin && !me?.verified && (
                 <p className="fineprint">
-                  Google sign-in is offline until the host connects a Google OAuth client. Guests can
-                  play Bug Hunt and Daily Bug.
+                  Google sign-in is offline until the host connects a Google OAuth client. Guests
+                  can play Bug Hunt and Daily Bug.
                 </p>
               )}
             </>
@@ -1049,7 +1059,11 @@ function App() {
                 </label>
               )}
               <button className="primary" disabled={busy}>
-                {dialog === 'join' ? 'Join game' : dialog === 'daily' ? 'Play daily' : 'Create duel'}{' '}
+                {dialog === 'join'
+                  ? 'Join game'
+                  : dialog === 'daily'
+                    ? 'Play daily'
+                    : 'Create duel'}{' '}
                 <ArrowRight />
               </button>
             </form>
