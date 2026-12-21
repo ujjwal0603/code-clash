@@ -8,9 +8,12 @@ export const guest = z.strictObject({ nickname })
 export const language = z.enum(['python3', 'cpp', 'java'])
 export type Language = z.infer<typeof language>
 export const languageNames = { python3: 'Python 3', cpp: 'C++', java: 'Java' }
+export const pace = z.enum(['blitz', 'rapid'])
+export type Pace = z.infer<typeof pace>
+export const queue = z.strictObject({ pace: pace.default('rapid') })
 export const create = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bug'), language: language.default('python3') }),
-  z.strictObject({ kind: z.literal('code') }),
+  z.strictObject({ kind: z.literal('code'), pace: pace.default('rapid') }),
 ])
 export const join = z.strictObject({ token: z.string().regex(/^[\w-]{32,80}$/) })
 export const answer = z.strictObject({ patchId: uuid })
@@ -23,7 +26,10 @@ export const source = z.strictObject({
     .refine((s) => new TextEncoder().encode(s).length <= 32768),
 })
 export const empty = z.strictObject({})
-export const cursor = z.strictObject({ cursor: z.coerce.number().int().min(0).max(1000000).default(0) })
+export const cursor = z.strictObject({
+  pace: pace.default('rapid'),
+  cursor: z.coerce.number().int().min(0).max(1000000).default(0),
+})
 export const changed = z.object({ matchId: uuid, version: z.number(), state: z.string() })
 export const events = {
   'match.changed': changed,
@@ -46,6 +52,8 @@ export const snapshot = z.object({
   kind: z.string(),
   ranked: z.boolean(),
   huntLanguage: language,
+  pace,
+  elapsedMs: z.number().nullable(),
   languages: z.array(language),
   version: z.number(),
   serverNow: z.number(),

@@ -9,6 +9,8 @@ import { createHmac } from 'node:crypto'
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { googleEnabled, googleLogin } from './google'
 import { extras, matchmake, oauth, enabled } from './ranked'
+import { pump, compilerName } from '../worker/wandbox'
+import { challenge, authenticate, passkeysOn, googleButton } from './signin'
 const prod = env.NODE_ENV === 'production',
   origin =
     env.PUBLIC_ORIGIN ||
@@ -31,8 +33,11 @@ const io = new Server(app.server, {
   maxHttpBufferSize: 2048,
   allowRequest: (req, cb) => cb(null, req.headers.origin === origin),
 })
-// A single guest-only Railway instance can park its database timers between games.
-const canPark = prod && !!env.RAILWAY_PUBLIC_DOMAIN && (env.JUDGE_MODE || 'off') === 'off'
+// A single Railway instance with no standalone worker can park its database timers between games.
+const canPark =
+  prod &&
+  !!env.RAILWAY_PUBLIC_DOMAIN &&
+  ['off', 'onlinecompiler', 'wandbox'].includes(env.JUDGE_MODE || 'off')
 let parked = false
 let nextIdleCheck = Date.now() + 60000
 function wake() {
@@ -55,7 +60,7 @@ function limit(k: string, n: number) {
 async function identity(key: string) {
   const p = (
     await pool.query(
-      `select p.id,p.nickname,p.rating,p.ranked_games games,p.provider_id is not null verified,s.expires_at from sessions s join players p on p.id=s.player_id where token_hash=$1 and revoked_at is null and expires_at>now()`,
+      `select p.id,p.nickname,p.rating,p.ranked_games games,p.blitz_rating,p.blitz_games,p.provider_id is not null verified,s.expires_at from sessions s join players p on p.id=s.player_id where token_hash=$1 and revoked_at is null and expires_at>now()`,
       [key],
     )
   ).rows[0]
@@ -156,7 +161,10 @@ app.addHook('onRequest', async (req, res) => {
     .header('Referrer-Policy', 'no-referrer')
     .header(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      (googleButton()
+        ? "script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; "
+        : '') +
+        "default-src 'self'; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     )
   if (req.url.startsWith('/api/')) res.header('Cache-Control', 'no-store')
 })
@@ -198,11 +206,7 @@ app.route({
     const k = sign(cookie(req.headers.cookie))
     if (!write) limit('read' + req.ip, 12000)
     if (write) {
-      check(
-        req.headers.origin === origin && req.headers['x-codeclash'] === '1',
-        'Invalid origin',
-        403,
-      )
+      check(req.headers.origin === origin && req.headers['x-codeclash'] === '1', 'Invalid origin', 403)
       limit('ip' + req.ip, 2400)
     }
     if (path === 'health/live' && !write) return { ok: true }
@@ -217,10 +221,27 @@ app.route({
       return {
         judge,
         github,
-        google: googleEnabled(),
+        google: googleEnabled() || googleButton(),
+        googleButton: googleButton(),
+        passkeys: passkeysOn(),
+        compiler: compilerName(),
         languages: await tx(runtimes),
         ranked: judge && enabled(),
       }
+    }
+    if (path === 'auth/challenge' && method === 'POST') {
+      limit('challenge' + req.ip, 120)
+      const c = await challenge(req.body, origin)
+      res.header('Set-Cookie', setCookie(c.key, 'challenge', 300))
+      return c.options
+    }
+    if (path === 'auth/verify' && method === 'POST') {
+      limit('verify' + req.ip, 120)
+      const auth = await authenticate(cookie(req.headers.cookie, 'challenge'), req.body, origin, sign)
+      const v = await tx((c) => login(c, auth.name, auth.provider, k))
+      revoke(k)
+      res.header('Set-Cookie', [setCookie(v), setCookie('', 'challenge', 0)])
+      return { ok: true }
     }
     if (path === 'guests' && method === 'POST') {
       limit('guest' + req.ip, 180)
@@ -259,7 +280,7 @@ app.route({
     if (path === 'me' && !write) {
       const slot = (
         await pool.query(
-          'select state,match_id "matchId",queued_at "queuedAt" from player_slots where player_id=$1',
+          'select state,pace,match_id "matchId",queued_at "queuedAt" from player_slots where player_id=$1',
           [id],
         )
       ).rows[0]
@@ -332,8 +353,7 @@ async function notifyAttempts(mid: string) {
     "select player_id,id from attempts where match_id=$1 and type!='patch' and verdict!='pending'",
     [mid],
   )
-  for (const a of attempts.rows)
-    io.to('p' + a.player_id).emit('attempt.updated', { attemptId: a.id })
+  for (const a of attempts.rows) io.to('p' + a.player_id).emit('attempt.updated', { attemptId: a.id })
 }
 let busy = false
 async function sweep() {
@@ -351,6 +371,15 @@ async function sweep() {
       }
       if (pending.rowCount) wake()
     }
+    if (
+      compilerName() &&
+      (
+        await pool.query(
+          "select 1 from judge_jobs where status!='done' and (lease_until is null or lease_until<now()) limit 1",
+        )
+      ).rowCount
+    )
+      pump()
     const due = await pool.query(
       `select id,kind from matches where finished_at is null and (dirty or case state when 'WAITING' then ready_deadline when 'COUNTDOWN' then starts_at when 'ACTIVE' then ends_at else settle_until end<=clock_timestamp() or exists(select 1 from attempts a where match_id=matches.id and verdict='pending' and received_at<now()-interval '25 seconds')) limit 100`,
     )
@@ -385,7 +414,7 @@ const timers = [
         } catch {
           socket.disconnect()
         }
-      await pool.query(`delete from invites where expires_at<now();delete from command_receipts where expires_at<now();delete from sessions where expires_at<now() or revoked_at is not null;update judge_jobs set status='done',lease_until=null,provider_token=null,lease_generation=lease_generation+1 where status!='done' and attempt_id in (select id from attempts where verdict!='pending');delete from submissions where expires_at<now() or attempt_id in (select id from attempts where verdict!='pending');
+      await pool.query(`delete from sign_in_challenges where expires_at<now();delete from invites where expires_at<now();delete from command_receipts where expires_at<now();delete from sessions where expires_at<now() or revoked_at is not null;update judge_jobs set status='done',lease_until=null,provider_token=null,lease_generation=lease_generation+1 where status!='done' and attempt_id in (select id from attempts where verdict!='pending');delete from submissions where expires_at<now() or attempt_id in (select id from attempts where verdict!='pending');
  with old as (delete from pilot_events where at<now()-interval '30 days' returning at,event) insert into event_totals select at::date,event,count(*) from old group by 1,2 on conflict(day,event) do update set total=event_totals.total+excluded.total`)
     }),
     60000,

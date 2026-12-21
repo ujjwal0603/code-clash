@@ -17,12 +17,22 @@ Use a [Free workspace](https://docs.railway.com/pricing/free-plan) with no payme
 | `JUDGE_MODE` | `off` |
 | `ENABLE_RANKED` | `false` |
 
-5. In web service Settings, set **Pre-deploy Command** to `pnpm release:db` and **Healthcheck Path** to `/api/v1/health/ready`. Enable Serverless for idle sleep. Apply the changes. The Dockerfile builds the client and sets production mode. The release command runs migrations and seeds 26 puzzles before the server starts. Check the release logs. Configure these settings directly for new services because Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code/reference).
+5. In web service Settings, set **Pre-deploy Command** to `pnpm release:db` and **Healthcheck Path** to `/api/v1/health/ready`. Enable Serverless for idle sleep. Apply the changes. The Dockerfile builds the client and sets production mode. The release command runs migrations and seeds 30 puzzles before the server starts. Check the release logs. Configure these settings directly for new services because Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code/reference).
 6. Open `/api/v1/health/ready` on the generated URL. Check for `{"ok":true}`. Open the home page in two browser profiles, create guests, invite one to a Java Bug Hunt, ready both players, answer and verify the same result on each screen. Send friends the invite link from the game.
+
+## Online duels
+
+The hosted pilot uses the optional Wandbox configuration. Set `JUDGE_MODE=wandbox`, `JUDGE_DAILY_CAP=128`, `ENABLE_RANKED=true` and `ENABLE_PASSKEYS=true` on the web service. These override the corresponding guest-only settings above. No separate worker runs in this mode. Two bounded tasks dispatch programs to [Wandbox](https://github.com/melpon/wandbox) outside the app. A failed infrastructure check voids an affected final. Keep private data out of code. The budget counts dispatched jobs and reserves up to 16 per active duel. A Java container startup failure can use the alternate compiler for the same job.
+
+For [Google Identity Services](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), create a Web application OAuth client. Register the exact HTTPS origin without a path. Set only `GOOGLE_CLIENT_ID` on the web service. Leave `GOOGLE_CLIENT_SECRET` unset for the button flow. The server verifies the ID token and single-use nonce. Passkeys and Google identities create separate profiles.
+
+Blitz (3 minutes) and Rapid (10 minutes) have independent queues, leaderboards and ratings. Friendly links never award Elo. Codeforces practice cards use a curated list from the [problem catalog](https://codeforces.com/apiHelp/methods#problemset.problems). Problems open on Codeforces and are unrated in CodeClash. The CodeClash judge uses local exercises and its own private fixtures.
+
+For the optional live integration test, set `RUN_WANDBOX_TEST=1` and run `pnpm exec vitest run tests/wandbox.test.ts` with a disposable local database. It sends two synthetic solutions to the external compiler.
 
 ## Availability and limits
 
-This configuration serves guest Bug Hunts in C++, Java and Python, plus Daily Bug. It runs no worker. Code submission and rated matches need an isolated judge and worker. Verified play also requires an OAuth provider. Never execute player code on the web service.
+The guest-only configuration serves guest Bug Hunts in C++, Java and Python, plus Daily Bug. It runs no worker. For online judging and rated matches, follow Online duels above. Never execute player code on the web service.
 
 Close game tabs after playing. When no players, open rooms or queued matches remain, the server pauses its database timers after a grace period. A new API request or socket restarts them. The first visit after sleep can be slower. Check monthly usage before a game night. When credits run out the services stop until the next cycle. Free container services use a Railway hostname.
 

@@ -34,7 +34,7 @@ try {
   run('packages/db/setup.ts', 'migrate')
   run('scripts/production-seed.ts')
   run('scripts/production-seed.ts')
-  assert.equal((await db.query('select count(*) from puzzles')).rows[0].count, '26')
+  assert.equal((await db.query('select count(*) from puzzles')).rows[0].count, '30')
   const server = spawn(process.execPath, ['--import', 'tsx', 'apps/server/index.ts'], {
     env:
       process.env.TEST_RAILWAY === '1'

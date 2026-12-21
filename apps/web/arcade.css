@@ -207,3 +207,99 @@ summary {
     gap: 6px;
   }
 }
+.paces,
+.account {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.account {
+  flex-direction: column;
+  align-items: stretch;
+  padding-bottom: 12px;
+}
+.account small {
+  line-height: 1.5;
+}
+.paces {
+  margin: 28px 0 -6px;
+}
+.paces button {
+  border: var(--line);
+  border-radius: 8px;
+  padding: 10px 15px;
+  background: var(--base);
+}
+.paces button[aria-pressed='true'] {
+  color: white;
+  background: #4337bc;
+  box-shadow: 2px 2px var(--ink);
+}
+.rank {
+  background: #fff7dd;
+}
+.cf {
+  margin-top: 30px;
+  border-top: var(--line);
+  padding-top: 22px;
+}
+.cf h2 {
+  font-size: 24px;
+  margin: 0;
+}
+.cf p {
+  font-size: 15px;
+  color: #514e60;
+  margin: 10px 0 16px;
+}
+.cf > div:last-child {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.cf a {
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+  gap: 6px;
+  position: relative;
+  padding: 14px 36px 14px 15px;
+  color: var(--ink);
+  text-decoration: none;
+  border: var(--line);
+  border-radius: 10px;
+  background: var(--base);
+  font-weight: 700;
+}
+.cf a:hover {
+  box-shadow: 3px 3px var(--ink);
+  background: #eeebff;
+}
+.cf a svg {
+  position: absolute;
+  right: 12px;
+  top: 13px;
+  width: 18px;
+}
+.cf small {
+  color: #4941ae;
+}
+@media (max-width: 680px) {
+  .cf > div:last-child {
+    grid-template-columns: 1fr;
+  }
+  .paces b {
+    width: 100%;
+  }
+  .paces button {
+    padding: 8px;
+    font-size: 14px;
+  }
+  .nav {
+    flex-wrap: wrap;
+  }
+  .cf h2 {
+    font-size: 20px;
+  }
+}

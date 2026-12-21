@@ -4,8 +4,9 @@ test('test-only ranked pairing, draft recovery and asynchronous sample feedback'
 }) => {
   const [a, b] = await Promise.all([browser.newPage(), browser.newPage()])
   for (const p of [a, b]) {
-    await p.goto('http://127.0.0.1:5192/')
+    await p.goto('http://localhost:5192/')
     await expect(p.getByText('Write code against a friend.')).toBeVisible()
+    if (p === a) await p.screenshot({ path: 'test-results/lobby.png', fullPage: true })
     await p.getByLabel('Nickname').fill(p === a ? 'PilotA' : 'PilotB')
     await p.getByText('Daily Bug', { exact: true }).click()
     await p.getByRole('button', { name: 'Play daily' }).click()

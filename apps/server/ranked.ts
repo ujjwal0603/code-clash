@@ -1,13 +1,16 @@
 import { type DB, env, one, tx } from '../../packages/db'
 import { check, event, available, make, Fault } from './game'
 import { windowFor } from '../../packages/domain/rules'
-import { uuid, empty, cursor } from '../../packages/contracts'
+import { queue, uuid, empty, cursor } from '../../packages/contracts'
 import * as oauthClient from 'oauth4webapi'
+import { passkeysOn, googleButton } from './signin'
 import { googleEnabled } from './google'
 export const enabled = () =>
   env.ENABLE_RANKED === 'true' &&
   !!(
     googleEnabled() ||
+    googleButton() ||
+    passkeysOn() ||
     (env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) ||
     (env.NODE_ENV === 'test' && env.TEST_IDENTITY === '1')
   )
@@ -22,12 +25,12 @@ export async function extras(
   if (path === 'queue') {
     const slot = await one(
       c,
-      'select state,queued_at from player_slots where player_id=$1 for update',
+      'select state,queued_at,pace from player_slots where player_id=$1 for update',
       id,
     )
     if (method === 'GET') return slot
-    empty.parse(body)
     if (method === 'POST') {
+      const { pace } = queue.parse(body)
       check(enabled() && (await available(c)), 'Ranked offline', 503)
       check(
         await one(c, 'select id from players where id=$1 and provider_id is not null', id),
@@ -36,12 +39,13 @@ export async function extras(
       )
       check(slot.state === 'free', 'Already playing')
       await c.query(
-        "update player_slots set state='queued',queued_at=clock_timestamp(),heartbeat_at=clock_timestamp() where player_id=$1",
-        [id],
+        "update player_slots set state='queued',pace=$2,queued_at=clock_timestamp(),heartbeat_at=clock_timestamp() where player_id=$1",
+        [id, pace],
       )
       await event(c, id, 'queued')
       return { state: 'queued' }
     }
+    empty.parse(body)
     check(slot.state === 'queued', 'Already paired or expired')
     await release(c, id, 'cancelled')
     return { state: 'free' }
@@ -56,17 +60,19 @@ export async function extras(
     check(a, 'Not found', 404)
     return a
   }
-  const offset = cursor.parse(query).cursor
+  const { cursor: offset, pace } = cursor.parse(query)
   if (path === 'leaderboard')
     return (
       await c.query(
-        'select nickname,rating,ranked_games games from players where ranked_games>0 and provider_id is not null order by rating desc,ranked_games desc,id limit 50 offset $1',
+        pace === 'blitz'
+          ? 'select nickname,blitz_rating rating,blitz_games games from players where blitz_games>0 and provider_id is not null order by blitz_rating desc,blitz_games desc,id limit 50 offset $1'
+          : 'select nickname,rating,ranked_games games from players where ranked_games>0 and provider_id is not null order by rating desc,ranked_games desc,id limit 50 offset $1',
         [offset],
       )
     ).rows
   return (
     await c.query(
-      `select m.kind,m.ranked,m.finished_at,r.delta,r.after,case when m.state='VOID' then 'Void' when m.winner_id is null then 'Draw' when m.winner_id=$1 then 'Win' else 'Loss' end outcome from seats s join matches m on m.id=s.match_id left join rating_events r on r.match_id=m.id and r.player_id=s.player_id where s.player_id=$1 and m.state in ('FINISHED','VOID') order by m.finished_at desc,m.id limit 50 offset $2`,
+      `select m.kind,m.ranked,m.pace,m.finished_at,r.delta,r.after,case when m.state='VOID' then 'Void' when m.winner_id is null then 'Draw' when m.winner_id=$1 then 'Win' else 'Loss' end outcome from seats s join matches m on m.id=s.match_id left join rating_events r on r.match_id=m.id and r.player_id=s.player_id where s.player_id=$1 and m.state in ('FINISHED','VOID') order by m.finished_at desc,m.id limit 50 offset $2`,
       [id, offset],
     )
   ).rows
@@ -87,7 +93,7 @@ export async function matchmake(): Promise<string[]> {
     for (const r of stale.rows) await release(c, r.player_id, 'expired')
     if (!enabled() || !(await available(c))) return matched
     const q = (
-      await c.query(`select p.id,p.rating,extract(epoch from clock_timestamp()-s.queued_at)*1000 wait,
+      await c.query(`select p.id,s.pace,case when s.pace='blitz' then p.blitz_rating else p.rating end rating,extract(epoch from clock_timestamp()-s.queued_at)*1000 wait,
  (select t.player_id from seats a join seats t using(match_id) join matches m on m.id=a.match_id where a.player_id=p.id and t.player_id<>p.id and m.ranked order by m.finished_at desc limit 1) last
  from player_slots s join players p on p.id=s.player_id where s.state='queued' and p.provider_id is not null and s.heartbeat_at>now()-interval '45 seconds' order by s.queued_at,s.player_id limit 80`)
     ).rows
@@ -95,15 +101,19 @@ export async function matchmake(): Promise<string[]> {
       const gap = (b: typeof a) => Math.abs(a.rating - b.rating)
       const repeat = (b: typeof a) => Number(a.last === b.id || b.last === a.id)
       const b = q
-        .filter((b) => b !== a && gap(b) <= Math.min(windowFor(+a.wait), windowFor(+b.wait)))
+        .filter(
+          (b) =>
+            b !== a && a.pace === b.pace && gap(b) <= Math.min(windowFor(+a.wait), windowFor(+b.wait)),
+        )
         .sort((l, r) => repeat(l) - repeat(r) || gap(l) - gap(r) || r.wait - l.wait)[0]
       if (!b) continue
       const ids = [a.id, b.id].sort()
       const rows = await c.query(
-        "select player_id from player_slots where player_id=any($1) and state='queued' and heartbeat_at>clock_timestamp()-interval '45 seconds' order by player_id for update",
-        [ids],
+        "select player_id from player_slots where player_id=any($1) and pace=$2 and state='queued' and heartbeat_at>clock_timestamp()-interval '45 seconds' order by player_id for update",
+        [ids, a.pace],
       )
-      if (rows.rowCount === 2) matched.push((await make(c, ids, 'code', true)).id)
+      if (rows.rowCount === 2)
+        matched.push((await make(c, ids, 'code', true, undefined, undefined, a.pace)).id)
       break
     }
     return matched

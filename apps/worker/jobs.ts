@@ -1,6 +1,6 @@
 import { tx, one, env, type DB } from '../../packages/db'
 import { type Judge, type Result } from './judge'
-export async function claim(c: DB, limit: number) {
+export async function claim(c: DB, limit: number, leaseSeconds = 7) {
   await c.query('select pg_advisory_xact_lock(92444)')
   const { n } = await one(
     c,
@@ -26,8 +26,8 @@ export async function claim(c: DB, limit: number) {
     await c.query('update budgets set reserved=reserved-1,used=used+1 where day=$1', [m.budget_day])
   }
   await c.query(
-    `update judge_jobs set lease_generation=lease_generation+1,lease_until=clock_timestamp()+interval '7 seconds',status='running',dispatched_at=coalesce(dispatched_at,clock_timestamp()) where attempt_id=$1`,
-    [job.attempt_id],
+    `update judge_jobs set lease_generation=lease_generation+1,lease_until=clock_timestamp()+$2*interval '1 second',status='running',dispatched_at=coalesce(dispatched_at,clock_timestamp()) where attempt_id=$1`,
+    [job.attempt_id, leaseSeconds],
   )
   job.lease_generation++
   return job

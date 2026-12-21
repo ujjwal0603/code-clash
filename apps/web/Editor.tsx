@@ -25,7 +25,7 @@ int main() {
 }`,
   java: `import java.util.Scanner;
 
-public class Main {
+class Main {
     public static void main(String[] args) {
         Scanner in = new Scanner(System.in);
         int t = in.nextInt();
@@ -52,6 +52,7 @@ const tutorial = {
 }
 type Props = {
   m: Match
+  compiler?: string
   player: string
   busy: boolean
   send: (path: string, source: string, lang: Language) => void
@@ -63,7 +64,7 @@ export default function Editor(props: Props | { m?: never }) {
   const supported = m ? m.languages : language.options
   const [lang, select] = useState<Language>(() => {
     const saved = sessionStorage.getItem(prefix) as Language
-    return language.options.includes(saved) ? saved : (supported[0] ?? 'cpp')
+    return supported.includes(saved) ? saved : (supported[0] ?? 'cpp')
   })
   const [size, setSize] = useState(0)
   const box = useRef<HTMLDivElement>(null),
@@ -102,10 +103,16 @@ export default function Editor(props: Props | { m?: never }) {
           <h2>{puzzle.title}</h2>
           <p>{puzzle.prompt}</p>
           <pre>{puzzle.example}</pre>
+          {m && (
+            <p className="fineprint">
+              The first correct submission wins. Sample runs do not count. A judge failure can void the
+              match.
+            </p>
+          )}
           {m ? (
             <p className="fineprint">
-              Your code goes to an external judge only when you run or submit it. Keep secrets out of
-              your code.
+              Run and Submit send source to {props.compiler || 'the external judge'}. Keep secrets out
+              of your code.
             </p>
           ) : (
             <p className="fineprint">
@@ -176,6 +183,12 @@ export default function Editor(props: Props | { m?: never }) {
               {a.type} · {a.verdict}
             </b>{' '}
             {a.language && languageNames[a.language]}
+            {a.verdict === 'error' && (
+              <p>
+                The judge couldn’t run your program. A failed final check voids the match without
+                changing Elo.
+              </p>
+            )}
             {a.feedback && <pre>{a.feedback}</pre>}
           </div>
         ))}

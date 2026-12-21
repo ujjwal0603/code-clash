@@ -30,6 +30,8 @@ import {
   type Puzzle,
 } from '../../packages/contracts'
 import Art from './Art'
+import { Practice } from './Practice'
+const SignIn = React.lazy(() => import('./SignIn'))
 import './style.css'
 import './arcade.css'
 import { Rating, tier } from './Rating'
@@ -39,6 +41,9 @@ type Player = {
   verified: boolean
   rating: number
   games: number
+  blitz_rating: number
+  blitz_games: number
+  pace: 'blitz' | 'rapid'
   played: number
   wins: number
   draws: number
@@ -54,7 +59,16 @@ type Daily = {
   explanation?: string
   correctId?: string
 }
-type Caps = { google: boolean; languages: Language[]; judge: boolean; github: boolean; ranked: boolean }
+type Caps = {
+  passkeys?: boolean
+  googleButton?: boolean
+  compiler?: string
+  google: boolean
+  languages: Language[]
+  judge: boolean
+  github: boolean
+  ranked: boolean
+}
 const pending = location.hash.slice(1)
 if (pending) {
   delete sessionStorage.room
@@ -107,6 +121,12 @@ function App() {
       github: false,
       ranked: false,
     })
+  const [pace, choosePace] = useState<'blitz' | 'rapid'>(
+    sessionStorage.pace === 'blitz' ? 'blitz' : 'rapid',
+  )
+  const points = pace === 'blitz' ? me?.blitz_rating : me?.rating
+  const games = pace === 'blitz' ? me?.blitz_games : me?.games
+  const mode = pace === 'blitz' ? 'Blitz' : 'Rapid'
   const [huntLang, setHuntLang] = useState<Language>('python3')
   const [match, setMatch] = useState<Match>(),
     [daily, setDaily] = useState<Daily>(),
@@ -148,6 +168,10 @@ function App() {
       if (m.next) return enter(m.next)
       offset.current = m.serverNow - (start + performance.now()) / 2
       tick(performance.now() + offset.current)
+      if (m.kind === 'code') {
+        choosePace(m.pace)
+        sessionStorage.pace = m.pace
+      }
       setMatch((old) => (old && old.id === id && old.version > m.version ? old : m))
     } catch (e) {
       error((e as Error).message)
@@ -168,6 +192,7 @@ function App() {
   async function restore() {
     const u: Player = await api('me')
     user(u)
+    if (u.state === 'queued') choosePace(u.pace)
     sessionStorage.active = '1'
     if (u.matchId && u.matchId !== current.current) enter(u.matchId)
     else if (!current.current && sessionStorage.room) enter(sessionStorage.room)
@@ -273,7 +298,8 @@ function App() {
       window.prompt('Copy this text', text)
     }
   }
-  const share = (mode: string, outcome: string) => copy(mode + ' · ' + outcome + ' · ' + location.origin)
+  const share = (mode: string, outcome: string) =>
+    copy(mode + ' · ' + outcome + ' · ' + location.origin)
   async function play(action: string) {
     if (!me) {
       if (!name.trim().match(/^[A-Za-z0-9_-]{3,20}$/))
@@ -290,7 +316,7 @@ function App() {
     if (action === 'bug' || action === 'code') {
       const r = await api(
         'rooms',
-        action === 'bug' ? { kind: action, language: huntLang } : { kind: action },
+        action === 'bug' ? { kind: action, language: huntLang } : { kind: action, pace },
       )
       setInvite(r.token || '')
       enter(r.matchId)
@@ -301,8 +327,7 @@ function App() {
       open('')
     }
     if (action === 'queue') {
-      await api('queue', {})
-      await restore()
+      await api('queue', { pace })
       home()
     }
   }
@@ -326,15 +351,31 @@ function App() {
   const mine = match?.seats.find((s) => s.id === me?.id)
   const wait = me?.queuedAt ? Math.floor((now - Date.parse(me.queuedAt)) / 1000) : 0
   const listPage = async (which: string, n = 0) => {
-    rows(await api((which === 'history' ? 'me/matches' : 'leaderboard') + '?cursor=' + n))
+    rows(
+      await api(
+        (which === 'history' ? 'me/matches' : 'leaderboard') + '?cursor=' + n + '&pace=' + pace,
+      ),
+    )
     setPage(n)
     show(which)
   }
-  const signin = caps.google ? (
-    <a href="/api/v1/auth/google/start">Sign in with Google</a>
-  ) : caps.github ? (
-    <a href="/api/v1/auth/github/start">Sign in with GitHub</a>
-  ) : null
+  const signin =
+    caps.googleButton || caps.passkeys ? (
+      <button
+        type="button"
+        className="paper"
+        onClick={() => {
+          error('')
+          open('signin')
+        }}
+      >
+        {caps.googleButton ? 'Sign in with Google' : 'Sign in'}
+      </button>
+    ) : caps.google ? (
+      <a href="/api/v1/auth/google/start">Sign in with Google</a>
+    ) : caps.github ? (
+      <a href="/api/v1/auth/github/start">Sign in with GitHub</a>
+    ) : null
   const action = (a: string) => void act(() => play(a))
   return (
     <>
@@ -363,7 +404,7 @@ function App() {
                 </button>
                 <b className="badge">
                   {me.nickname}
-                  {me.verified ? ' · ' + me.rating : ''}
+                  {me.verified ? ' · ' + points : ''}
                 </b>
                 {!current.current && (
                   <button
@@ -416,7 +457,7 @@ function App() {
         )}
         {me?.state === 'queued' && !current.current && (
           <div className="queue">
-            Finding a rival · {wait}s{' '}
+            {mode} · Finding a rival · {wait}s{' '}
             {wait >= 30 && screen !== 'daily' && (
               <button onClick={() => action('daily')}>Play daily</button>
             )}
@@ -466,15 +507,18 @@ function App() {
             </div>
             {me && (
               <div className="career">
-                <b>{me.verified ? tier(me.rating) + ' · ' + me.rating + ' Elo' : 'Guest record'}</b>
+                <b>
+                  {me.verified
+                    ? mode + ' · ' + tier(points!) + ' · ' + points + ' Elo'
+                    : 'Guest record'}
+                </b>
                 <span>
                   {me.played} played · {me.wins} wins · {me.draws} draws ·{' '}
                   {me.played - me.wins - me.draws} losses
                 </span>
                 {me.verified ? (
                   <span>
-                    {me.ranked_wins} ranked wins ·{' '}
-                    {me.games < 5 ? me.games + ' / 5 placements' : 'Rated'}
+                    {me.ranked_wins} ranked wins · {games! < 5 ? games + ' / 5 placements' : 'Rated'}
                   </span>
                 ) : (
                   signin
@@ -518,6 +562,25 @@ function App() {
               </div>
               <Art />
             </section>
+            {caps.judge && (
+              <div className="paces">
+                <b>Code Duel clock</b>
+                {(['blitz', 'rapid'] as const).map((p) => (
+                  <button
+                    key={p}
+                    aria-pressed={p === pace}
+                    disabled={me?.state === 'queued'}
+                    onClick={() => {
+                      choosePace(p)
+                      sessionStorage.pace = p
+                    }}
+                  >
+                    {p === 'blitz' ? 'Blitz · 3 min' : 'Rapid · 10 min'}
+                    {me?.verified ? ' · ' + (p === 'blitz' ? me.blitz_rating : me.rating) : ''}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="tiles">
               <button className="tile daily" onClick={() => (me ? action('daily') : open('daily'))}>
                 <span className="icon">
@@ -542,7 +605,7 @@ function App() {
                     {caps.judge
                       ? caps.languages.map((l) => languageNames[l]).join(' / ')
                       : 'C++ / Java / Python'}{' '}
-                    · 10 MIN
+                    · {pace === 'blitz' ? 3 : 10} MIN
                   </small>
                   <strong>Code Duel</strong>
                   <em>{caps.judge ? 'Write code against a friend.' : 'Isolated judge offline'}</em>
@@ -552,14 +615,14 @@ function App() {
             </div>
             <section className="rank">
               <Medal />
-              <strong>Ranked</strong>
+              <strong>Ranked {mode}</strong>
               <button className="ratingLink" onClick={() => open('rating')}>
-                {me?.verified ? me.rating + ' Elo' : 'Explore Elo'} <ArrowUpRight />
+                {me?.verified ? points + ' Elo' : 'Explore Elo'} <ArrowUpRight />
               </button>
               <p>
                 {caps.ranked
                   ? me?.verified
-                    ? 'Compete for Elo'
+                    ? 'First correct submission wins'
                     : 'Sign in to join the queue'
                   : !caps.judge
                     ? 'Ranked duels need an active judge.'
@@ -575,10 +638,11 @@ function App() {
                 <LockKeyhole />
               )}
             </section>
+            <Practice rating={points ?? 1200} />
             <footer>
               <Gamepad2 />{' '}
               {me?.verified
-                ? 'Verified player · One shared leaderboard across all languages'
+                ? 'C++ and Java share a ladder. Blitz and Rapid each have their own Elo.'
                 : 'Guest progress stays in this browser. Clearing cookies resets it.'}
             </footer>
           </>
@@ -629,10 +693,10 @@ function App() {
             <div className="row">
               <small>
                 {match.ranked
-                  ? 'RANKED'
+                  ? 'RANKED · ' + match.pace.toUpperCase()
                   : match.kind === 'bug'
                     ? 'BUG HUNT · ' + languageNames[match.huntLanguage]
-                    : 'CODE DUEL'}{' '}
+                    : 'CODE DUEL · ' + match.pace.toUpperCase()}{' '}
                 / {phase}
               </small>
               <b className="timer">
@@ -687,7 +751,10 @@ function App() {
                           value={location.origin + '/#' + invite}
                           onFocus={(e) => e.target.select()}
                         />
-                        <button className="paper" onClick={() => copy(location.origin + '/#' + invite)}>
+                        <button
+                          className="paper"
+                          onClick={() => copy(location.origin + '/#' + invite)}
+                        >
                           <Copy />
                           Copy link
                         </button>
@@ -776,6 +843,11 @@ function App() {
                     {mine.delta} · {tier(mine.rating)}
                   </div>
                 )}
+                {match.elapsedMs != null && match.kind === 'code' && (
+                  <p>
+                    <b>First accepted solution</b> · {(match.elapsedMs / 1000).toFixed(2)} seconds
+                  </p>
+                )}
                 <p>{match.explanation}</p>
               </>
             )}
@@ -783,6 +855,7 @@ function App() {
               <React.Suspense fallback={<p>Loading editor…</p>}>
                 <Editor
                   m={match}
+                  compiler={caps.compiler}
                   player={me.id}
                   busy={busy}
                   send={(path, source, lang) => void act(() => send(path, { source, language: lang }))}
@@ -806,7 +879,7 @@ function App() {
         {['history', 'leaderboard'].includes(screen) && (
           <article>
             <button onClick={() => show(current.current ? 'room' : 'home')}>Back</button>
-            <h2>{screen === 'history' ? 'Match history' : 'Rankings'}</h2>
+            <h2>{screen === 'history' ? 'Match history' : mode + ' rankings'}</h2>
             {!list.length && <p>No completed games here yet.</p>}
             {list.map((r, i) => (
               <p className="row" key={i}>
@@ -817,7 +890,10 @@ function App() {
                   </>
                 ) : (
                   <>
-                    {r.kind === 'bug' ? 'Bug Hunt' : 'Code Duel'} · {r.outcome} ·{' '}
+                    {r.kind === 'bug'
+                      ? 'Bug Hunt'
+                      : (r.pace === 'blitz' ? 'Blitz' : 'Rapid') + ' Code Duel'}{' '}
+                    · {r.outcome} ·{' '}
                     {r.delta != null && (
                       <b>
                         {r.delta > 0 ? '+' : ''}
@@ -854,21 +930,32 @@ function App() {
             <X />
           </button>
           <h2>
-            {dialog === 'rating'
-              ? 'How ratings work'
-              : dialog === 'tour'
-                ? 'Your first match'
-                : dialog === 'join'
-                  ? 'Join a room'
-                  : dialog === 'daily'
-                    ? 'Daily Bug'
-                    : 'Code Duel'}
+            {dialog === 'signin'
+              ? 'Sign in to CodeClash'
+              : dialog === 'rating'
+                ? 'How ratings work'
+                : dialog === 'tour'
+                  ? 'Your first match'
+                  : dialog === 'join'
+                    ? 'Join a room'
+                    : dialog === 'daily'
+                      ? 'Daily Bug'
+                      : 'Code Duel'}
           </h2>
-          {dialog === 'tour' ? (
+          {dialog === 'signin' ? (
+            <React.Suspense fallback={<p>Opening sign-in…</p>}>
+              <SignIn
+                api={api}
+                google={!!caps.googleButton}
+                passkeys={!!caps.passkeys}
+                initial={name}
+              />
+            </React.Suspense>
+          ) : dialog === 'tour' ? (
             <>
               <p>
-                <b>1. Pick a language.</b> Choose Python, C++ or Java for Bug Hunt. Enter a nickname and
-                select Invite a friend.
+                <b>1. Pick a language.</b> Choose Python, C++ or Java for Bug Hunt. Enter a nickname
+                and select Invite a friend.
               </p>
               <p>
                 <b>2. Share the link.</b> Your friend joins from a different browser session. Both
@@ -879,9 +966,9 @@ function App() {
                 answer. After the round, compare results and vote for a rematch.
               </p>
               <p>
-                <b>Code Duel</b> gives you 10 minutes to solve the same problem in your preferred
-                languages. You can run five samples and submit three times. An earlier correct submission
-                wins even if its result arrives later.
+                <b>Code Duel</b> gives you 3 minutes in Blitz or 10 minutes in Rapid to solve the same
+                problem in your preferred languages. You can run five samples and submit three times.
+                An earlier correct submission wins even if its result arrives later.
               </p>
               <div className="actions">
                 <button
@@ -905,7 +992,7 @@ function App() {
               )}
             </>
           ) : dialog === 'rating' ? (
-            <Rating rating={me?.rating} games={me?.games} verified={me?.verified} />
+            <Rating rating={points} games={games} verified={me?.verified} />
           ) : dialog === 'locked' ? (
             <>
               <p>

@@ -64,7 +64,12 @@ const bugs: [string, string, string, string[], number, string][] = [
     'First light',
     'Return the index of the first positive integer or −1. Change the loop header.',
     'def first(a):\n    for i in range(1, len(a)):\n        if a[i] > 0:\n            return i\n    return -1',
-    ['for i in range(len(a)+1):', 'for i in a:', 'for i in range(len(a)):', 'for i in range(len(a)-1):'],
+    [
+      'for i in range(len(a)+1):',
+      'for i in a:',
+      'for i in range(len(a)):',
+      'for i in range(len(a)-1):',
+    ],
     2,
     'range(len(a)) includes index zero and stops before the length.',
   ],
@@ -155,6 +160,54 @@ export const tasks: [string, string, (a: number[]) => number, string][] = [
     'Print the number of nonempty prefixes with sum zero.',
     (a) => a.filter((_, i) => a.slice(0, i + 1).reduce((s, x) => s + x, 0) === 0).length,
     'sum(sum(a[:i])==0 for i in range(1,n+1))',
+  ],
+  [
+    'Uphill stretch',
+    'Find the maximum length of a consecutive segment that never decreases. Equal neighbors may stay together.',
+    (a) => {
+      let streak = 1,
+        best = 1
+      for (let i = 1; i < a.length; i++) {
+        streak = a[i] >= a[i - 1] ? streak + 1 : 1
+        best = Math.max(best, streak)
+      }
+      return best
+    },
+    'max(j-i for i in range(n) for j in range(i+1,n+1) if all(a[k]>=a[k-1] for k in range(i+1,j)))',
+  ],
+  [
+    'Majority vault',
+    'Each entry is worth its absolute value in coins. Take as few entries as possible to own strictly more than half the value. Print the count or 0 if all entries are zero.',
+    (a) => {
+      const b = a.map(Math.abs).sort((x, y) => y - x)
+      let rest = b.reduce((s, v) => s + v, 0)
+      return b.findIndex((v) => (rest -= 2 * v) < 0) + 1
+    },
+    'next((i for i in range(1,n+1) if sum(sorted(map(abs,a),reverse=True)[:i])*2>sum(map(abs,a))),0)',
+  ],
+  [
+    'Lasting charge',
+    'Print the largest sum of any nonempty contiguous segment of the array. If all entries are negative, the best segment still needs one entry.',
+    (a) => {
+      let best = a[0],
+        end = a[0]
+      for (const x of a.slice(1)) {
+        end = Math.max(x, end + x)
+        best = Math.max(best, end)
+      }
+      return best
+    },
+    'max(sum(a[i:j]) for i in range(n) for j in range(i+1,n+1))',
+  ],
+  [
+    'Balance point',
+    'Print the first zero-based index whose left and right sides have the same sum. Exclude that index itself. An empty side sums to 0. Print -1 if no such index exists.',
+    (a) =>
+      a.findIndex(
+        (_, i) =>
+          a.slice(0, i).reduce((s, x) => s + x, 0) === a.slice(i + 1).reduce((s, x) => s + x, 0),
+      ),
+    'next((i for i in range(n) if sum(a[:i])==sum(a[i+1:])), -1)',
   ],
 ]
 const cases = [

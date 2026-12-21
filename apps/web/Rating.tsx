@@ -86,8 +86,9 @@ export function Rating({
         close rating.
       </p>
       <p>
-        Only finished ranked Code Duels count. Your first five results are provisional. Friend matches
-        and Daily Bug never change Elo.
+        Blitz and Rapid start at 1200 Elo each. Beat an equal opponent for +12. Only finished ranked
+        Code Duels count. Your first five results are provisional. Friend matches and Daily Bug never
+        change Elo.
       </p>
       <details>
         <summary>Rating tiers</summary>

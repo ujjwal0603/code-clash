@@ -6,7 +6,11 @@ const base = 'http://127.0.0.1:5191'
 const stub = await provider()
 stub.set(3, 'sample response', 450)
 const app = await sandbox(3031, { PUBLIC_ORIGIN: base })
-const ranked = await sandbox(3032, { ...stub.settings, PUBLIC_ORIGIN: 'http://127.0.0.1:5192' })
+const ranked = await sandbox(3032, {
+  ...stub.settings,
+  ENABLE_PASSKEYS: 'true',
+  PUBLIC_ORIGIN: 'http://localhost:5192',
+})
 const servers = await Promise.all(
   [app, ranked].map(async ({ origin }, i) => {
     const s = await createServer({

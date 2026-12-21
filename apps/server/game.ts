@@ -2,6 +2,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { type DB, one, clock, env } from '../../packages/db'
 import { settle, hunt, elo, timely, day } from '../../packages/domain/rules'
 import * as schema from '../../packages/contracts'
+import { compilerName } from '../worker/wandbox'
 export class Fault extends Error {
   constructor(
     public status: number,
@@ -10,12 +11,23 @@ export class Fault extends Error {
     super(message)
   }
 }
-export function check(condition: unknown, msg = 'Action unavailable', status = 409): asserts condition {
+export function check(
+  condition: unknown,
+  msg = 'Action unavailable',
+  status = 409,
+): asserts condition {
   if (!condition) throw new Fault(status, msg)
 }
 export const token = () => randomBytes(32).toString('base64url')
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-export const event = (c: DB, id: string, name: string, mid?: string, mode?: string, outcome?: string) =>
+export const event = (
+  c: DB,
+  id: string,
+  name: string,
+  mid?: string,
+  mode?: string,
+  outcome?: string,
+) =>
   c.query('insert into pilot_events(actor,event,match_id,mode,outcome) values($1,$2,$3,$4,$5)', [
     hash(id),
     name,
@@ -25,6 +37,7 @@ export const event = (c: DB, id: string, name: string, mid?: string, mode?: stri
   ])
 export const cap = () => Math.max(0, Number(env.JUDGE_DAILY_CAP) || 0)
 export async function runtimes(c: DB): Promise<schema.Language[]> {
+  if (compilerName()) return ['cpp', 'java']
   if (!['remote', 'stub'].includes(env.JUDGE_MODE || '')) return []
   const row = await one(
     c,
@@ -33,6 +46,12 @@ export async function runtimes(c: DB): Promise<schema.Language[]> {
   return schema.language.array().parse(row?.languages ?? [])
 }
 export async function available(c: DB) {
+  if (compilerName())
+    return !!(await one(
+      c,
+      'select 1 where coalesce((select used+reserved from budgets where day=current_date),0)+16<=$1',
+      cap(),
+    ))
   if (!['remote', 'stub'].includes(env.JUDGE_MODE || '') || cap() < 16) return false
   return !!(await one(
     c,
@@ -58,6 +77,7 @@ export async function make(
   ranked = false,
   last?: string,
   huntLanguage: schema.Language = 'python3',
+  pace: schema.Pace = 'rapid',
 ) {
   await slots(c, ids, ranked ? 'queued' : 'free')
   if (kind === 'code') check(await available(c), 'Judge unavailable or quota full', 503)
@@ -71,13 +91,14 @@ export async function make(
   check(puzzle, 'No puzzles loaded', 503)
   const m = await one(
     c,
-    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6) returning *`,
+    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language,pace) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6,$7) returning *`,
     kind,
     ranked,
     puzzle.id,
     puzzle.version,
     ranked ? '30 seconds' : '10 minutes',
     huntLanguage,
+    pace,
   )
   for (const [i, id] of ids.entries()) {
     await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,$3)', [m.id, id, i + 1])
@@ -130,6 +151,11 @@ export async function finish(c: DB, m: Row, state: string, winner?: string) {
     const [a, b] = (
       await c.query('select * from players where id=any($1) order by id for update', [ids])
     ).rows
+    const blitz = m.pace === 'blitz'
+    if (blitz) {
+      a.rating = a.blitz_rating
+      b.rating = b.blitz_rating
+    }
     const delta = elo(a.rating, b.rating, winner ? (winner === a.id ? 1 : 0) : 0.5)
     for (const p of [a, b]) {
       const d = p === a ? delta : -delta
@@ -140,10 +166,12 @@ export async function finish(c: DB, m: Row, state: string, winner?: string) {
         d,
         p.rating + d,
       ])
-      await c.query('update players set rating=rating+$1,ranked_games=ranked_games+1 where id=$2', [
-        d,
-        p.id,
-      ])
+      await c.query(
+        blitz
+          ? 'update players set blitz_rating=blitz_rating+$1,blitz_games=blitz_games+1 where id=$2'
+          : 'update players set rating=rating+$1,ranked_games=ranked_games+1 where id=$2',
+        [d, p.id],
+      )
     }
   }
   await c.query("update player_slots set state='free',match_id=null where match_id=$1", [m.id])
@@ -209,7 +237,7 @@ export async function advance(c: DB, m: Row, now: number) {
 export async function snapshot(c: DB, m: Row, id: string, online: (id: string) => boolean) {
   const seats = (
     await c.query(
-      `select p.id,p.nickname,coalesce(r.after,p.rating) rating,s.ready,s.rematch_vote voted,s.seat_no seat,r.delta,
+      `select p.id,p.nickname,coalesce(r.after,case when (select pace from matches where id=$1)='blitz' then p.blitz_rating else p.rating end) rating,s.ready,s.rematch_vote voted,s.seat_no seat,r.delta,
  exists(select 1 from attempts a where a.match_id=s.match_id and a.player_id=s.player_id and type!='sample') submitted
  from seats s join players p on p.id=s.player_id left join rating_events r using(match_id,player_id) where s.match_id=$1 order by seat_no`,
       [m.id],
@@ -234,6 +262,21 @@ export async function snapshot(c: DB, m: Row, id: string, online: (id: string) =
   ).rows
   return schema.snapshot.parse({
     huntLanguage: m.hunt_language,
+    pace: m.pace,
+    elapsedMs:
+      done && m.winner_id
+        ? Number(
+            (
+              await one(
+                c,
+                "select greatest(0,extract(epoch from (received_at-$2::timestamptz))*1000) ms from attempts where match_id=$1 and verdict='pass' and player_id=$3 order by seq limit 1",
+                m.id,
+                m.starts_at,
+                m.winner_id,
+              )
+            )?.ms ?? 0,
+          )
+        : null,
     languages: m.kind === 'code' ? await runtimes(c) : [],
     id: m.id,
     kind: m.kind,
@@ -308,7 +351,15 @@ export async function command(
     const data = schema.create.parse(body)
     return invite(
       c,
-      await make(c, [id], data.kind, false, undefined, data.kind === 'bug' ? data.language : undefined),
+      await make(
+        c,
+        [id],
+        data.kind,
+        false,
+        undefined,
+        data.kind === 'bug' ? data.language : undefined,
+        data.kind === 'code' ? data.pace : 'rapid',
+      ),
       id,
     )
   }
@@ -339,7 +390,10 @@ export async function command(
       'Invite expired or used',
     )
     await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,2)', [target, id])
-    await c.query("update player_slots set state='matched',match_id=$1 where player_id=$2", [target, id])
+    await c.query("update player_slots set state='matched',match_id=$1 where player_id=$2", [
+      target,
+      id,
+    ])
     await event(c, id, 'claimed', target, digest)
   } else if (action === 'invite') {
     schema.empty.parse(body)
@@ -373,7 +427,7 @@ export async function command(
       await c.query("update matches set state='COUNTDOWN',starts_at=$2,ends_at=$3 where id=$1", [
         target,
         new Date(now + 3000),
-        new Date(now + (m.kind === 'bug' ? 93000 : 603000)),
+        new Date(now + (m.kind === 'bug' ? 93000 : m.pace === 'blitz' ? 183000 : 603000)),
       ])
     }
   } else if (action === 'rematch') {
@@ -381,9 +435,20 @@ export async function command(
     check(!m.ranked && ['FINISHED', 'VOID'].includes(m.state) && !m.successor)
 
     await slots(c, [id])
-    await c.query('update seats set rematch_vote=true where match_id=$1 and player_id=$2', [target, id])
+    await c.query('update seats set rematch_vote=true where match_id=$1 and player_id=$2', [
+      target,
+      id,
+    ])
     if (!(await one(c, 'select 1 from seats where match_id=$1 and not rematch_vote', target))) {
-      const next = await make(c, await players(c, target), m.kind, false, m.puzzle_id, m.hunt_language)
+      const next = await make(
+        c,
+        await players(c, target),
+        m.kind,
+        false,
+        m.puzzle_id,
+        m.hunt_language,
+        m.pace,
+      )
       await c.query('update matches set successor=$2 where id=$1', [target, next.id])
       await event(c, id, 'rematch', target)
     }

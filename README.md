@@ -4,7 +4,7 @@ A multiplayer debugging arcade for two browsers. Play 90-second Bug Hunt or the 
 
 ## Host with friends
 
-See the [Railway Free setup for guest rooms](docs/RAILWAY.md) or the [Render deployment and custom domain guide](docs/RENDER.md). Use **How to play** in the header to try the editor, and **Explore Elo** to simulate a matchup. Guest Bug Hunts work in Python, C++ and Java without any keys. Ranked Code Duels require a verified Google or GitHub identity, an active isolated judge and an enabled queue. Never run submitted programs on the web host.
+See the [Railway Free setup for guest rooms](docs/RAILWAY.md) or the [Render deployment and custom domain guide](docs/RENDER.md). Use **How to play** in the header to try the editor, and **Explore Elo** to simulate a matchup. Guest Bug Hunts work in Python, C++ and Java without any keys. Ranked Code Duels require a passkey or an enabled identity provider, an active judge and an enabled queue. See [online duel settings](docs/RAILWAY.md#online-duels). Never run submitted programs on the web host.
 
 ## This Windows installation
 
