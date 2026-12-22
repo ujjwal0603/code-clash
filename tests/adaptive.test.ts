@@ -120,7 +120,7 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     const a = await guest('Ada'),
       b = await guest('Bin')
     await db.query('update players set blitz_rating=1700,rating=1100 where id=$1', [a.id])
-    await a.call('queue', { pace: 'blitz' })
+    await a.call('queue', { pace: 'blitz', track: 'Codeforces' })
     const key = randomUUID()
     const bot = { pace: 'blitz', fromQueue: true }
     const first = await a.call('rooms/bot', bot, key)
@@ -140,6 +140,7 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     await activate(first.matchId)
     const active = await a.call(path)
     expect(active.puzzle.difficulty).toBe('Hard')
+    expect(active.puzzle.edition).toMatch(/^cf/)
     expect(active.explanation).toBeUndefined()
     expect(active.puzzle).toEqual((await a.call(path)).puzzle)
     const { priv } = (
@@ -172,7 +173,15 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     expect((await db.query('select * from rating_events')).rowCount).toBe(0)
     expect((await a.call('me')).state).toBe('free')
     await db.query('update players set rating=1400 where id=any($1)', [[a.id, b.id]])
-    await Promise.all([a.call('queue', { pace: 'rapid' }), b.call('queue', { pace: 'rapid' })])
+    await Promise.all([
+      a.call('queue', { pace: 'rapid', track: 'LeetCode' }),
+      b.call('queue', { pace: 'rapid', track: 'Codeforces' }),
+    ])
+    await wait(1400)
+    expect((await a.call('me')).state).toBe('queued')
+    expect((await b.call('me')).track).toBe('Codeforces')
+    await b.call('queue', {}, undefined, 'DELETE')
+    await b.call('queue', { pace: 'rapid', track: 'Mixed' })
     for (let n = 0; n < 35 && !(await a.call('me')).matchId; n++) await wait(150)
     const id = (await a.call('me')).matchId
     expect(id).toBeTruthy()
@@ -185,6 +194,10 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     await activate(id)
     const h = await a.call(paired)
     expect(h.puzzle.difficulty).toBe('Medium')
+    expect(h.puzzle.edition).toMatch(/^lc/)
+    expect(h.puzzle.format).toContain('Read T')
+    expect(h.puzzle.starters.python3).toContain('input()')
+    expect(h.explanation).toBeUndefined()
     expect((await b.call(paired)).puzzle).toEqual(h.puzzle)
     expect(h.ranked).toBe(true)
   } finally {

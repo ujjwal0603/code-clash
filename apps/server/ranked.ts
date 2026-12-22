@@ -25,12 +25,12 @@ export async function extras(
   if (path === 'queue') {
     const slot = await one(
       c,
-      'select state,queued_at,pace from player_slots where player_id=$1 for update',
+      'select state,queued_at,pace,track from player_slots where player_id=$1 for update',
       id,
     )
     if (method === 'GET') return slot
     if (method === 'POST') {
-      const { pace } = queue.parse(body)
+      const { pace, track } = queue.parse(body)
       check(enabled() && (await available(c)), 'Ranked offline', 503)
       check(
         await one(c, 'select id from players where id=$1 and provider_id is not null', id),
@@ -39,8 +39,8 @@ export async function extras(
       )
       check(slot.state === 'free', 'Already playing')
       await c.query(
-        "update player_slots set state='queued',pace=$2,queued_at=clock_timestamp(),heartbeat_at=clock_timestamp() where player_id=$1",
-        [id, pace],
+        "update player_slots set state='queued',pace=$2,track=$3,queued_at=clock_timestamp(),heartbeat_at=clock_timestamp() where player_id=$1",
+        [id, pace, track],
       )
       await event(c, id, 'queued')
       return { state: 'queued' }
@@ -93,7 +93,7 @@ export async function matchmake(): Promise<string[]> {
     for (const r of stale.rows) await release(c, r.player_id, 'expired')
     if (!enabled() || !(await available(c))) return matched
     const q = (
-      await c.query(`select p.id,s.pace,case when s.pace='blitz' then p.blitz_rating else p.rating end rating,extract(epoch from clock_timestamp()-s.queued_at)*1000 wait,
+      await c.query(`select p.id,s.pace,s.track,case when s.pace='blitz' then p.blitz_rating else p.rating end rating,extract(epoch from clock_timestamp()-s.queued_at)*1000 wait,
  (select t.player_id from seats a join seats t using(match_id) join matches m on m.id=a.match_id where a.player_id=p.id and t.player_id<>p.id and m.ranked order by m.finished_at desc limit 1) last
  from player_slots s join players p on p.id=s.player_id where s.state='queued' and p.provider_id is not null and s.heartbeat_at>now()-interval '45 seconds' order by s.queued_at,s.player_id limit 80`)
     ).rows
@@ -105,16 +105,20 @@ export async function matchmake(): Promise<string[]> {
           (b) =>
             b !== a &&
             a.pace === b.pace &&
+            (a.track === 'Mixed' || b.track === 'Mixed' || a.track === b.track) &&
             gap(b) <= Math.min(windowFor(+a.wait), windowFor(+b.wait)),
         )
         .sort((l, r) => repeat(l) - repeat(r) || gap(l) - gap(r) || r.wait - l.wait)[0]
       if (!b) continue
       const ids = [a.id, b.id].sort()
       const rows = await c.query(
-        "select player_id from player_slots where player_id=any($1) and pace=$2 and state='queued' and heartbeat_at>clock_timestamp()-interval '45 seconds' order by player_id for update",
+        "select player_id,track from player_slots where player_id=any($1) and pace=$2 and state='queued' and heartbeat_at>clock_timestamp()-interval '45 seconds' order by player_id for update",
         [ids, a.pace],
       )
-      if (rows.rowCount === 2)
+      if (
+        rows.rowCount === 2 &&
+        rows.rows.every((r) => r.track === (r.player_id === a.id ? a.track : b.track))
+      )
         matched.push((await make(c, ids, 'code', true, undefined, undefined, a.pace)).id)
       break
     }

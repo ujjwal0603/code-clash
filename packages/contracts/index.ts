@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sources, editions } from './catalog'
 export const uuid = z.uuid()
 export const nickname = z
   .string()
@@ -14,12 +15,22 @@ export const difficulty = z.enum(['Easy', 'Medium', 'Hard'])
 export type Difficulty = z.infer<typeof difficulty>
 export const levelFor = (elo: number): Difficulty =>
   elo < 1300 ? 'Easy' : elo < 1600 ? 'Medium' : 'Hard'
-export const botRequest = z.strictObject({
-  pace,
-  fromQueue: z.boolean().default(false),
-  difficulty: difficulty.optional(),
+const editionKey = z
+  .string()
+  .max(16)
+  .refine((key) => editions.some((e) => e.key === key))
+export const botRequest = z
+  .strictObject({
+    pace,
+    fromQueue: z.boolean().default(false),
+    difficulty: difficulty.optional(),
+    edition: editionKey.optional(),
+  })
+  .refine((b) => !b.edition || (!b.fromQueue && !b.difficulty))
+export const queue = z.strictObject({
+  pace: pace.default('rapid'),
+  track: z.enum(sources).default('Mixed'),
 })
-export const queue = z.strictObject({ pace: pace.default('rapid') })
 export const create = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bug'), language: language.default('python3') }),
   z.strictObject({ kind: z.literal('code'), pace: pace.default('rapid') }),
@@ -52,6 +63,9 @@ export const puzzle = z.object({
   title: z.string(),
   difficulty: difficulty.optional(),
   topic: z.string().optional(),
+  edition: z.string().optional(),
+  format: z.string().optional(),
+  starters: z.object({ cpp: z.string(), java: z.string(), python3: z.string() }).optional(),
   prompt: z.string(),
   code: z.string(),
   options: z.array(z.object({ id: uuid, text: z.string() })).optional(),

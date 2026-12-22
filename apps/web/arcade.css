@@ -475,3 +475,132 @@ a.privacy {
     gap: 4px;
   }
 }
+
+.rank select {
+  font: inherit;
+  font-weight: 650;
+  font-size: 14px;
+  background: var(--base);
+  color: var(--ink);
+  padding: 9px 12px;
+  border: var(--line);
+  border-radius: 8px;
+  max-width: 100%;
+}
+.rank p {
+  flex: 1 1 150px;
+}
+.studyCard strong {
+  margin: 0;
+}
+.studyCard > span {
+  color: #514e60;
+  font-size: 14px;
+}
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: auto;
+  padding-top: 10px;
+}
+.cardActions .paper {
+  background: #ffdf70;
+  font-size: 14px;
+  padding: 9px 13px;
+  gap: 6px;
+}
+.cf .cardActions a:first-of-type {
+  margin: 0;
+}
+.duel h2 {
+  margin-top: 4px;
+}
+.duel h3 {
+  font-size: 16px;
+  margin: 18px 0 6px;
+}
+.duel p {
+  margin: 8px 0 14px;
+  line-height: 1.46;
+}
+.duel pre {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  max-height: 440px;
+  overflow-wrap: anywhere;
+}
+.guideLink {
+  text-decoration: underline;
+  color: #4136aa;
+}
+.judgePanel {
+  margin-top: 20px;
+  background: #f5f3ea;
+  border: var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 14px;
+}
+.judgePanel h3 {
+  font-size: 15px;
+  margin: 12px 14px;
+}
+.judgePanel > p {
+  padding: 0 14px;
+}
+.verdict b {
+  display: inline-block;
+  background: #ffdf70;
+  border-radius: 5px;
+  padding: 4px 8px;
+  margin-right: 6px;
+}
+.verdict.pass b {
+  background: #acf2bd;
+}
+.verdict:is(.wrong, .error, .compile, .runtime, .timeout) b {
+  background: #ffc9b6;
+}
+.verdict small {
+  display: block;
+  margin-top: 8px;
+  font-weight: 650;
+}
+.verdict pre {
+  margin: 6px 0 0;
+  font-size: 14px;
+  padding: 12px;
+}
+@media (max-width: 680px) {
+  .rank select {
+    order: 2;
+    flex: 1 1 auto;
+  }
+  .rank p {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .rank button:last-child {
+    order: 2;
+  }
+  .duel .actions {
+    gap: 8px;
+  }
+  .duel .actions button {
+    padding: 10px 8px;
+    font-size: 14px;
+  }
+}
+
+.timer {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.typingRule {
+  line-height: 1.4;
+}
+.duel .actions button {
+  white-space: nowrap;
+}

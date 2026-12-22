@@ -1,50 +1,8 @@
 import { useState, useEffect } from 'react'
-import { ArrowUpRight, BookOpen, RefreshCw } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, RefreshCw } from 'lucide-react'
 import { levelFor, type Difficulty } from '../../packages/contracts'
+import { editions, labelFor, type Edition } from '../../packages/contracts/catalog'
 
-// Each tutorial introduces a technique. The linked exercise may use different constraints.
-const paths: Record<Difficulty, [string, string, string][]> = {
-  Easy: [
-    ['Two Sum', 'Hash maps', '2sum'],
-    ['Valid Parentheses', 'Stack', 'check-for-balanced-parentheses-in-an-expression'],
-    ['Move Zeroes', 'Two pointers', 'move-zeroes-end-array'],
-    ['Best Time to Buy and Sell Stock', 'Arrays', 'best-time-to-buy-and-sell-stock'],
-    ['Binary Search', 'Search', 'what-is-binary-search-algorithm'],
-    ['Reverse Linked List', 'Linked lists', 'reverse-a-linked-list'],
-  ],
-  Medium: [
-    ['Maximum Subarray', 'Dynamic programming', 'largest-sum-contiguous-subarray'],
-    [
-      'Longest Substring Without Repeating Characters',
-      'Sliding window',
-      'length-of-the-longest-substring-without-repeating-characters',
-    ],
-    ['Number of Islands', 'Graphs', 'find-the-number-of-islands-using-dfs'],
-    ['Longest Increasing Subsequence', 'Sequences', 'longest-increasing-subsequence-dp-3'],
-    ['Coin Change', 'Dynamic programming', 'find-minimum-number-of-coins-that-make-a-change'],
-    ['Longest Palindromic Substring', 'Strings', 'longest-palindromic-substring'],
-  ],
-  Hard: [
-    ['Trapping Rain Water', 'Two pointers', 'trapping-rain-water'],
-    [
-      'Largest Rectangle in Histogram',
-      'Stack',
-      'largest-rectangular-area-in-a-histogram-using-stack',
-    ],
-    [
-      'Median of Two Sorted Arrays',
-      'Binary search',
-      'median-of-two-sorted-arrays-of-different-sizes',
-    ],
-    ['Sliding Window Maximum', 'Deque', 'sliding-window-maximum-set-2'],
-    ['Wildcard Matching', 'Dynamic programming', 'wildcard-pattern-matching'],
-    [
-      'Minimum Window Substring',
-      'Sliding window',
-      'find-the-smallest-window-in-a-string-containing-all-characters-of-another-string',
-    ],
-  ],
-}
 type Problem = {
   contestId: number
   index: string
@@ -86,14 +44,16 @@ const saved: Problem[] = fallback.map(([contestId, index, name, rating]) => ({
   level: rating < 1200 ? 'Easy' : rating < 1600 ? 'Medium' : 'Hard',
 }))
 const external = { target: '_blank', rel: 'noreferrer' }
-export function Practice({ rating }: { rating: number }) {
+
+type Props = { rating: number; disabled: boolean; onSolve: (edition: Edition) => void }
+export function Practice({ rating, disabled, onSolve }: Props) {
   const [feed, setFeed] = useState<Problem[]>([])
-  const [provider, select] = useState<'Guided' | 'Codeforces'>('Guided')
+  const [provider, select] = useState<'LeetCode' | 'Codeforces' | 'Extra links'>('LeetCode')
   const [filter, setFilter] = useState<Difficulty | 'Auto'>('Auto')
   const [start, setStart] = useState(0)
   const level = filter === 'Auto' ? levelFor(rating) : filter
   useEffect(() => {
-    if (provider !== 'Codeforces') return
+    if (provider !== 'Extra links') return
     const controller = new AbortController()
     void fetch('/api/v1/practice', { signal: controller.signal })
       .then((res) => res.json())
@@ -108,8 +68,10 @@ export function Practice({ rating }: { rating: number }) {
   const cf = (fetched.length >= 3 ? fetched : saved.filter((p) => p.level === level)).sort(
     (a, b) => Math.abs(a.rating - target) - Math.abs(b.rating - target),
   )
-  const guided = provider === 'Guided'
-  const size = guided ? paths[level].length : cf.length
+
+  const cards = editions.filter((p) => p.source === provider && p.difficulty === level)
+  const extra = provider === 'Extra links'
+  const size = extra ? cf.length : cards.length
   return (
     <section className="cf" aria-label="Practice library">
       <div className="row">
@@ -119,15 +81,12 @@ export function Practice({ rating }: { rating: number }) {
         </button>
       </div>
       <p>
-        {guided
-          ? 'Start with a GeeksforGeeks guide, then solve the related problem on LeetCode.'
-          : fetched.length >= 3
-            ? 'Rated problems from the Codeforces API.'
-            : 'Selected Codeforces problems from the saved collection.'}{' '}
-        Practice leaves your Elo unchanged.
+        {extra
+          ? 'Additional Codeforces links open externally. Choose a source tab to solve inside CodeClash.'
+          : 'Pick a problem to race Tempo Bot here without changing Elo. In ranked play, the server picks for both players.'}
       </p>
       <div className="libraryFilters">
-        {(['Guided', 'Codeforces'] as const).map((p) => (
+        {(['LeetCode', 'Codeforces', 'Extra links'] as const).map((p) => (
           <button
             key={p}
             aria-pressed={provider === p}
@@ -136,7 +95,8 @@ export function Practice({ rating }: { rating: number }) {
               setStart(0)
             }}
           >
-            {p === 'Guided' ? 'LeetCode + GFG' : p}
+            {p}
+            {p === 'Extra links' && <ArrowUpRight size={15} />}
           </button>
         ))}
         <select
@@ -156,7 +116,7 @@ export function Practice({ rating }: { rating: number }) {
       <div>
         {[0, 1, 2].map((i) => {
           const pos = (start + i) % size
-          if (!guided) {
+          if (extra) {
             const p = cf[pos]
             return (
               <a
@@ -174,24 +134,25 @@ export function Practice({ rating }: { rating: number }) {
               </a>
             )
           }
-          const [title, topic, guide] = paths[level][pos]
+
+          const card = cards[pos]
           return (
-            <div key={title} className="studyCard">
+            <div key={card.key} className="studyCard">
               <small>
-                {level} · {topic}
+                {labelFor(card)} · {level}
               </small>
-              <strong>{title}</strong>
-              <a {...external} href={'https://www.geeksforgeeks.org/dsa/' + guide + '/'}>
-                <BookOpen /> Learn on GFG
-              </a>
-              <a
-                {...external}
-                href={
-                  'https://leetcode.com/problems/' + title.toLowerCase().replaceAll(' ', '-') + '/'
-                }
-              >
-                Solve on LeetCode <ArrowUpRight />
-              </a>
+              <strong>{card.title}</strong>
+              <span>{card.topic}</span>
+              <div className="cardActions">
+                <button className="paper" disabled={disabled} onClick={() => onSolve(card)}>
+                  Solve here <ArrowRight size={16} />
+                </button>
+                {card.guide && (
+                  <a {...external} href={'https://www.geeksforgeeks.org/dsa/' + card.guide + '/'}>
+                    GFG guide <ArrowUpRight />
+                  </a>
+                )}
+              </div>
             </div>
           )
         })}

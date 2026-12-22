@@ -4,6 +4,7 @@ import { python } from '@codemirror/lang-python'
 import { cpp } from '@codemirror/lang-cpp'
 import { java } from '@codemirror/lang-java'
 import { oneDark } from '@codemirror/theme-one-dark'
+import { editions, labelFor } from '../../packages/contracts/catalog'
 import { languageNames, type Language, type Match, language } from '../../packages/contracts'
 
 const starter = {
@@ -57,8 +58,95 @@ type Props = {
   busy: boolean
   send: (path: string, source: string, lang: Language) => void
 }
+function Verdicts({ m }: { m: Match }) {
+  return (
+    <section className="judgePanel" aria-label="Judge results" aria-live="polite">
+      <h3>Judge results</h3>
+      {!m.attempts.length && (
+        <p>Run the sample to see your output. Submit to check the private cases.</p>
+      )}
+      {m.attempts
+        .slice()
+        .reverse()
+        .map((a) => (
+          <div key={a.id} className={'verdict ' + a.verdict}>
+            <div>
+              <b>
+                {a.type} · {a.verdict}
+              </b>{' '}
+              {a.language && languageNames[a.language]}
+            </div>
+            {a.verdict === 'error' && (
+              <p>
+                The judge couldn’t run your program. A failed final check voids the match without
+                changing Elo.
+              </p>
+            )}
+            {a.verdict === 'wrong' && a.type === 'final' && (
+              <p>Your output differed on at least one test. Check edge cases and spacing.</p>
+            )}
+            {a.type === 'sample' && a.feedback != null && (
+              <>
+                <small>
+                  {a.verdict === 'runtime' || a.verdict === 'compile'
+                    ? 'Compiler message'
+                    : 'Your output'}
+                </small>
+                <pre>{a.feedback || '(empty)'}</pre>
+              </>
+            )}
+          </div>
+        ))}
+    </section>
+  )
+}
 export default function Editor(props: Props | { m?: never }) {
+  const m = props.m
+  if (m && ['FINISHED', 'VOID'].includes(m.state)) {
+    const key = 'draft:' + props.player + ':' + m.id + ':final'
+    let last: { id: string; language: Language; source: string } | undefined
+    try {
+      last = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    } catch {
+      /* Older tabs have no saved submission. */
+    }
+    const item = editions.find((e) => e.key === m.puzzle?.edition)
+    return (
+      <div className="duel review">
+        <div>
+          <span className="topic">
+            {item ? labelFor(item) + ' · ' : ''}
+            {m.puzzle?.difficulty}
+          </span>
+          <h2>{m.puzzle?.title}</h2>
+          <p>{m.puzzle?.prompt}</p>
+          {item?.guide && m.state === 'FINISHED' && (
+            <a
+              className="guideLink"
+              target="_blank"
+              rel="noreferrer"
+              href={'https://www.geeksforgeeks.org/dsa/' + item.guide + '/'}
+            >
+              Review the technique on GFG ↗
+            </a>
+          )}
+          <Verdicts m={m} />
+        </div>
+        {last && m.attempts.some((a) => a.id === last?.id && a.type === 'final') && (
+          <div>
+            <h3>Your last submission · {languageNames[last.language]}</h3>
+            <pre>{last.source}</pre>
+          </div>
+        )}
+      </div>
+    )
+  }
+  return <Workspace {...props} />
+}
+function Workspace(props: Props | { m?: never }) {
   const { m } = props
+  const item = editions.find((e) => e.key === m?.puzzle?.edition)
+  const starters = m?.puzzle?.starters
   const puzzle = m?.puzzle ?? tutorial
   const prefix = ['draft', m ? props.player : 'preview', m?.id ?? 'sample', puzzle.title].join(':')
   const supported = m ? m.languages : language.options
@@ -74,7 +162,10 @@ export default function Editor(props: Props | { m?: never }) {
   useEffect(() => {
     showBlocked(false)
     sessionStorage.setItem(prefix, lang)
-    const doc = sessionStorage.getItem(key) ?? (lang === 'python3' ? puzzle.code : starter[lang])
+    const doc =
+      sessionStorage.getItem(key) ??
+      starters?.[lang] ??
+      (lang === 'python3' ? puzzle.code : starter[lang])
     setSize(new TextEncoder().encode(doc).length)
     const view = new EditorView({
       parent: box.current!,
@@ -139,11 +230,19 @@ export default function Editor(props: Props | { m?: never }) {
         <div>
           {m?.puzzle?.difficulty && (
             <span className="topic">
-              {m.puzzle.difficulty} · {m.puzzle.topic}
+              {item ? labelFor(item) + ' · CodeClash edition' : m.puzzle.topic} ·{' '}
+              {m.puzzle.difficulty}
             </span>
           )}
           <h2>{puzzle.title}</h2>
           <p>{puzzle.prompt}</p>
+          {m?.puzzle?.format && (
+            <>
+              <h3>Input &amp; output</h3>
+              <p>{m.puzzle.format}</p>
+            </>
+          )}
+          <h3>Sample</h3>
           <pre>{puzzle.example}</pre>
           {m && (
             <p className="fineprint">
@@ -179,7 +278,7 @@ export default function Editor(props: Props | { m?: never }) {
             <small>{(size / 1024).toFixed(1)} / 32 KiB</small>
           </div>
           <div className="source" ref={box} />
-          <div className={blocked ? 'typingRule blocked' : 'typingRule'} role="status">
+          <div className={blocked ? 'typingRule blocked' : 'typingRule'} aria-live="polite">
             {blocked
               ? 'Action blocked. Type your solution in the editor.'
               : 'Type your solution here. Copy, cut, paste and drop are disabled.'}
@@ -221,26 +320,9 @@ export default function Editor(props: Props | { m?: never }) {
               })}
             </div>
           )}
+          {m && <Verdicts m={m} />}
         </div>
       </div>
-      {m?.attempts
-        .slice()
-        .reverse()
-        .map((a) => (
-          <div key={a.id} className="verdict">
-            <b>
-              {a.type} · {a.verdict}
-            </b>{' '}
-            {a.language && languageNames[a.language]}
-            {a.verdict === 'error' && (
-              <p>
-                The judge couldn’t run your program. A failed final check voids the match without
-                changing Elo.
-              </p>
-            )}
-            {a.feedback && <pre>{a.feedback}</pre>}
-          </div>
-        ))}
     </>
   )
 }

@@ -6,6 +6,12 @@ A multiplayer debugging arcade for two browsers. Play 90-second Bug Hunt or the 
 
 See the [Railway Free setup for guest rooms](docs/RAILWAY.md) or the [Render deployment and custom domain guide](docs/RENDER.md). Use **How to play** in the header to try the editor, and **Explore Elo** to simulate a matchup. Guest Bug Hunts work in Python, C++ and Java without any keys. Ranked Code Duels require a passkey or an enabled identity provider, an active judge and an enabled queue. See [online duel settings](docs/RAILWAY.md#online-duels). Never run submitted programs on the web host.
 
+## In-app problem editions
+
+The ranked selector offers LeetCode, Codeforces and a mixed queue. Mixed accepts either source, while specific requests only pair with that source or Mixed. The selected clock and Elo still determine compatibility. CodeClash chooses one of 36 independently written editions (six per level per source) and saves a single generated batch for both players. Players cannot pick a specific ranked question. A practice race may target a specific card via Solve here. Regular friend and random bot matches retain the original problem bank.
+
+The source numbers identify related algorithm problems. Prompts, standard-input formats, constraints, tiebreaks, test data and judging are local to CodeClash. No platform credentials, scraping or submissions to those sites are involved. The editor shows starter code, sample results and private verdicts in place. After the game each player can review their own last submission in the same browser tab. GeeksforGeeks guides are optional and never appear in the active duel. The separate Extra links tab retains external Codeforces recommendations. Only CodeClash Elo changes.
+
 ## Adaptive duels and practice
 
 Ranked and friendly code duels use the average Elo of both players on the selected clock. Easy is below 1300, Medium is 1300 through 1599 and Hard starts at 1600. The server prefers unseen tasks, then the least recently finished task. A generated match stores one prompt, samples and private tests in PostgreSQL so both players and the judge see a consistent problem after reconnects.
@@ -68,6 +74,6 @@ Run pnpm commands from the root. Database suites require a disposable local Post
 
 ## Project map
 
-The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The 26 local puzzles in content/private are demonstration data. Use independent private content for public play.
+The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The local seed includes 20 Bug Hunts, 28 original Code Duels and 36 playable editions. Reference implementations and private tests stay on the server.
 
 See [operations](docs/RUNBOOK.md), [measured results](docs/BENCHMARKS.md), [demo and resume bullet](docs/DEMO.md) and [progress](PROGRESS.md).

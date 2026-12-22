@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto'
+import { bank } from './editions'
 import { id } from './seed'
 import type { Difficulty } from '../../packages/contracts'
 
@@ -287,13 +288,16 @@ export const recipes: Recipe[] = [
   ],
 ]
 const code = 'for _ in range(int(input())):\n    n, *a = map(int, input().split())\n    print(0)'
-export const templates = recipes.map(([title, difficulty, topic, prompt]) => ({
-  id: id('recipe/' + title),
-  kind: 'code',
-  version: 1,
-  pub: { title, difficulty, topic, prompt, code },
-  priv: { template: title },
-}))
+export const templates = [
+  ...bank,
+  ...recipes.map(([title, difficulty, topic, prompt]) => ({
+    id: id('recipe/' + title),
+    kind: 'code',
+    version: 1,
+    pub: { title, difficulty, topic, prompt, code },
+    priv: { template: title },
+  })),
+]
 export function generate(title: string, rand: (n: number) => number = randomInt) {
   const recipe = recipes.find((r) => r[0] === title)
   if (!recipe) throw Error('Unknown challenge template')

@@ -302,7 +302,7 @@ app.route({
     if (path === 'me' && !write) {
       const slot = (
         await pool.query(
-          'select state,pace,match_id "matchId",queued_at "queuedAt" from player_slots where player_id=$1',
+          'select state,pace,track,match_id "matchId",queued_at "queuedAt" from player_slots where player_id=$1',
           [id],
         )
       ).rows[0]

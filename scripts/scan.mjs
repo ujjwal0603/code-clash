@@ -5,6 +5,8 @@ config({ quiet: true })
 const dir = 'apps/web/dist/assets'
 const keys = [
   'CC_PRIVATE_8ZQ',
+  'Store a value’s index after checking',
+  'Use a bitmask for the chosen dishes',
   'correctId":',
   'provider_token',
   ...[

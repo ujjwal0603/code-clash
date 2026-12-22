@@ -90,7 +90,7 @@ export async function make(
   last?: string,
   huntLanguage: schema.Language = 'python3',
   pace: schema.Pace = 'rapid',
-  bot?: { fromQueue: boolean; difficulty?: schema.Difficulty },
+  bot?: { fromQueue: boolean; difficulty?: schema.Difficulty; edition?: string },
 ) {
   const held = await slots(c, ids, ranked || bot?.fromQueue ? 'queued' : 'free')
   if (bot) {
@@ -98,9 +98,16 @@ export async function make(
     if (bot.fromQueue) check(held[0].pace === pace, 'Queue changed')
   }
   if (kind === 'code') check(await available(c), 'Judge unavailable or quota full', 503)
+  // Use the locked slots for both ranked matching and a switch to a timed rival.
+  const track =
+    ranked || bot?.fromQueue ? (held.find((h) => h.track !== 'Mixed')?.track ?? 'Mixed') : undefined
   const puzzle =
     kind === 'code'
-      ? await chooseCode(c, ids, pace, last, bot?.difficulty)
+      ? await chooseCode(c, ids, pace, last, {
+          difficulty: bot?.difficulty,
+          track,
+          edition: bot?.edition,
+        })
       : await one(
           c,
           `select id,version from puzzles where enabled and kind='bug' and coalesce(public_spec->>'language','python3')=$1 order by (id=$2) asc,random() limit 1`,
@@ -391,10 +398,11 @@ export async function command(
   if (path === 'daily' || path === 'daily/answers')
     return daily(c, id, path === 'daily' ? null : body)
   if (path === 'rooms/bot') {
-    const { pace, fromQueue, difficulty } = schema.botRequest.parse(body)
+    const { pace, fromQueue, difficulty, edition } = schema.botRequest.parse(body)
     const trial = await make(c, [id], 'code', false, undefined, 'python3', pace, {
       fromQueue,
       difficulty,
+      edition,
     })
     return { matchId: trial.id }
   }

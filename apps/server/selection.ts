@@ -1,6 +1,8 @@
 import { randomInt } from 'node:crypto'
 import { one, type DB } from '../../packages/db'
 import { levelFor, type Difficulty, type Pace } from '../../packages/contracts'
+import { deal } from '../../content/private/editions'
+import { editions, type Track } from '../../packages/contracts/catalog'
 import { generate } from '../../content/private/challenges'
 
 // Stable puzzles are still playable, including matches started before the generator was deployed.
@@ -21,7 +23,7 @@ export async function chooseCode(
   ids: string[],
   pace: Pace,
   last?: string,
-  requested?: Difficulty,
+  options: { difficulty?: Difficulty; track?: Track; edition?: string } = {},
 ) {
   const { rating } = await one(
     c,
@@ -29,26 +31,38 @@ export async function chooseCode(
     ids,
     pace,
   )
-  const level = requested ?? levelFor(rating)
+  const level = options.difficulty ?? levelFor(rating)
   const rows = (
     await c.query(
       `with recent as (
  select m.puzzle_id,max(m.finished_at) played from seats s join matches m on m.id=s.match_id
- where s.player_id=any($1) and m.kind='code' and m.state in ('FINISHED','VOID') group by m.puzzle_id)
+ where s.player_id=any($1) and m.kind='code' and (not $3::boolean or m.ranked) and m.state in ('FINISHED','VOID') group by m.puzzle_id)
  select p.id,p.version,p.public_spec pub,p.private_spec->>'template' recipe
  from puzzles p left join recent r on r.puzzle_id=p.id where p.enabled and p.kind='code'
  order by (p.id=$2) asc,r.played asc nulls first,random()`,
-      [ids, last ?? null],
+      [ids, last ?? null, !!options.track],
     )
   ).rows
+  // A specific card can only be requested in unrated practice. Ranked draws are server-side.
+  const eligible = rows.filter((r) => {
+    if (options.edition) return r.pub.edition === options.edition
+    if (!options.track) return !r.pub.edition
+    const card = editions.find((e) => e.key === r.pub.edition)
+    return card && (options.track === 'Mixed' || card.source === options.track)
+  })
   const row =
-    rows.find((r) => (r.pub.difficulty ?? classic[r.pub.title]?.[0] ?? 'Easy') === level) ?? rows[0]
+    eligible.find((r) => (r.pub.difficulty ?? classic[r.pub.title]?.[0] ?? 'Easy') === level) ??
+    (options.track ? undefined : eligible[0])
   if (!row) return
   const [difficulty, topic] = classic[row.pub.title] ?? [
     row.pub.difficulty ?? 'Easy',
     row.pub.topic ?? 'Algorithms',
   ]
-  const variant = row.recipe ? generate(row.recipe) : { pub: { ...row.pub, difficulty, topic } }
+  const variant = row.pub.edition
+    ? deal(row.pub.edition)
+    : row.recipe
+      ? generate(row.recipe)
+      : { pub: { ...row.pub, difficulty, topic } }
   return { id: row.id, version: row.version, variant }
 }
 export function targetMs(pace: Pace, level: Difficulty) {

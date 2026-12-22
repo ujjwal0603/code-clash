@@ -32,6 +32,7 @@ import {
   type Match,
   type Puzzle,
 } from '../../packages/contracts'
+import { sources, type Track, type Edition } from '../../packages/contracts/catalog'
 import Art from './Art'
 import { Practice } from './Practice'
 const SignIn = React.lazy(() => import('./SignIn'))
@@ -54,6 +55,7 @@ type Player = {
   state: string
   matchId: string | null
   queuedAt: string | null
+  track: Track
 }
 type Daily = {
   day: string
@@ -130,6 +132,10 @@ function App() {
   )
   const points = pace === 'blitz' ? me?.blitz_rating : me?.rating
   const games = pace === 'blitz' ? me?.blitz_games : me?.games
+  const [card, chooseCard] = useState<Edition>()
+  const [track, setTrack] = useState<Track>(
+    () => sources.find((t) => t === sessionStorage.track) ?? 'Mixed',
+  )
   const [botLevel, chooseLevel] = useState<Difficulty | 'Auto'>('Auto')
   const mode = pace === 'blitz' ? 'Blitz' : 'Rapid'
   useEffect(() => {
@@ -208,7 +214,11 @@ function App() {
   async function restore() {
     const u: Player = await api('me')
     user(u)
-    if (u.state === 'queued') choosePace(u.pace)
+    if (u.state === 'queued') {
+      choosePace(u.pace)
+      setTrack(u.track)
+      sessionStorage.track = u.track
+    }
     sessionStorage.active = '1'
     if (u.matchId && u.matchId !== current.current) enter(u.matchId)
     else if (!current.current && sessionStorage.room) enter(sessionStorage.room)
@@ -344,13 +354,17 @@ function App() {
       show('daily')
       open('')
     }
-    if (action === 'bot' || action === 'fallback') {
+    if (action === 'bot' || action === 'edition' || action === 'fallback') {
       const fromQueue = action === 'fallback'
       try {
         const r = await api('rooms/bot', {
           pace,
           fromQueue,
-          ...(!fromQueue && botLevel !== 'Auto' ? { difficulty: botLevel } : {}),
+          ...(action === 'edition'
+            ? { edition: card!.key }
+            : !fromQueue && botLevel !== 'Auto'
+              ? { difficulty: botLevel }
+              : {}),
         })
         enter(r.matchId)
       } catch (e) {
@@ -359,13 +373,24 @@ function App() {
       }
     }
     if (action === 'queue') {
-      await api('queue', { pace })
+      await api('queue', { pace, track })
+      sessionStorage.track = track
       home()
     }
   }
   async function send(action: string, body = {}) {
     const r = await api('matches/' + current.current + '/' + action, body)
     if (r.token) setInvite(r.token)
+    if (action === 'submissions' && r.attemptId && me && match) {
+      try {
+        sessionStorage.setItem(
+          'draft:' + me.id + ':' + match.id + ':final',
+          JSON.stringify({ ...body, id: r.attemptId }),
+        )
+      } catch {
+        /* The server has the submission even if local storage is full. */
+      }
+    }
     await sync(current.current)
   }
   const nick = !me && (
@@ -490,7 +515,7 @@ function App() {
         {me?.state === 'queued' && !current.current && (
           <div className="queue">
             <strong>
-              {mode} · Finding a rival · {wait}s
+              {mode} · {track} · Finding a rival · {wait}s
             </strong>
             {wait >= 15 ? (
               <button className="paper" disabled={busy} onClick={() => action('fallback')}>
@@ -667,10 +692,22 @@ function App() {
               <button className="ratingLink" onClick={() => open('rating')}>
                 {me?.verified ? points + ' Elo' : 'Explore Elo'} <ArrowUpRight />
               </button>
+              <select
+                aria-label="Ranked problem source"
+                disabled={me?.state === 'queued' || busy}
+                value={track}
+                onChange={(e) => setTrack(e.target.value as Track)}
+              >
+                {sources.map((s) => (
+                  <option key={s} value={s}>
+                    {s === 'Mixed' ? 'LeetCode + Codeforces' : s}
+                  </option>
+                ))}
+              </select>
               <p>
                 {caps.ranked
                   ? me?.verified
-                    ? levelFor(points ?? 1200) + ' range · First correct submission wins'
+                    ? levelFor(points ?? 1200) + ' · First correct answer wins'
                     : 'Sign in to join the queue'
                   : !caps.judge
                     ? 'Ranked duels need an active judge.'
@@ -714,7 +751,14 @@ function App() {
                 </button>
               </section>
             )}
-            <Practice rating={points ?? 1200} />
+            <Practice
+              rating={points ?? 1200}
+              disabled={busy || !loaded || me?.state === 'queued'}
+              onSolve={(selected) => {
+                chooseCard(selected)
+                open(caps.judge ? 'edition' : 'locked')
+              }}
+            />
             <footer>
               <Gamepad2 />{' '}
               {me?.verified
@@ -962,7 +1006,7 @@ function App() {
                 <p>{match.explanation}</p>
               </>
             )}
-            {match.puzzle && match.kind === 'code' && !done && me && (
+            {match.puzzle && match.kind === 'code' && me && (
               <React.Suspense fallback={<p>Loading editor…</p>}>
                 <Editor
                   m={match}
@@ -1047,19 +1091,21 @@ function App() {
             <X />
           </button>
           <h2>
-            {dialog === 'bot'
-              ? 'Race Tempo Bot'
-              : dialog === 'signin'
-                ? 'Sign in to CodeClash'
-                : dialog === 'rating'
-                  ? 'How ratings work'
-                  : dialog === 'tour'
-                    ? 'Your first match'
-                    : dialog === 'join'
-                      ? 'Join a room'
-                      : dialog === 'daily'
-                        ? 'Daily Bug'
-                        : 'Code Duel'}
+            {dialog === 'edition'
+              ? card?.title
+              : dialog === 'bot'
+                ? 'Race Tempo Bot'
+                : dialog === 'signin'
+                  ? 'Sign in to CodeClash'
+                  : dialog === 'rating'
+                    ? 'How ratings work'
+                    : dialog === 'tour'
+                      ? 'Your first match'
+                      : dialog === 'join'
+                        ? 'Join a room'
+                        : dialog === 'daily'
+                          ? 'Daily Bug'
+                          : 'Code Duel'}
           </h2>
           {dialog === 'signin' ? (
             <React.Suspense fallback={<p>Opening sign-in…</p>}>
@@ -1090,9 +1136,11 @@ function App() {
                 times. An earlier correct submission wins even if its result arrives later.
               </p>
               <p>
-                <b>Ranked play.</b> Blitz and Rapid use separate ratings. The pair’s average selects
-                Easy below 1300, Medium from 1300 to 1599 and Hard from 1600. After 15 seconds you
-                can leave the queue to race Tempo Bot without changing Elo.
+                <b>Ranked play.</b> Choose LeetCode, Codeforces or both. Each CodeClash edition
+                includes a prompt, starters and tests. Run samples and submit here. Only CodeClash
+                Elo changes. Blitz and Rapid use separate ratings. The pair’s average selects Easy
+                below 1300, Medium from 1300 to 1599 and Hard from 1600. After 15 seconds you can
+                leave the queue to race Tempo Bot without changing Elo.
               </p>
               <p>Type your own code. The editor blocks copy, cut, paste and drag-and-drop.</p>
               <div className="actions">
@@ -1143,6 +1191,18 @@ function App() {
                 action(dialog)
               }}
             >
+              {dialog === 'edition' && card && (
+                <div className="editionIntro">
+                  <span className="topic">
+                    {card.source} · {card.difficulty}
+                  </span>
+                  <p>{mode} · Unrated · Tempo Bot</p>
+                  <p>
+                    Write and submit your solution here. This CodeClash edition has its own input
+                    format and tests.
+                  </p>
+                </div>
+              )}
               {dialog === 'bot' && (
                 <p>
                   {mode} · {botLevel === 'Auto' ? levelFor(points ?? 1200) : botLevel} · Unrated.
@@ -1166,7 +1226,7 @@ function App() {
                   ? 'Join game'
                   : dialog === 'daily'
                     ? 'Play daily'
-                    : dialog === 'bot'
+                    : dialog === 'bot' || dialog === 'edition'
                       ? 'Start practice'
                       : 'Create duel'}{' '}
                 <ArrowRight />
