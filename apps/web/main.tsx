@@ -659,7 +659,7 @@ function App() {
                 <span>
                   <small>SOLO · DAILY</small>
                   <strong>Daily Bug</strong>
-                  <em>One puzzle. One shot.</em>
+                  <em>One try · Resets at midnight IST</em>
                 </span>
                 <ArrowUpRight />
               </button>

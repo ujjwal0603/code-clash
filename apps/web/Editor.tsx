@@ -4,7 +4,7 @@ import { python } from '@codemirror/lang-python'
 import { cpp } from '@codemirror/lang-cpp'
 import { java } from '@codemirror/lang-java'
 import { oneDark } from '@codemirror/theme-one-dark'
-import { editions, labelFor } from '../../packages/contracts/catalog'
+import { allCards as editions, labelFor } from '../../packages/contracts/catalog'
 import { languageNames, type Language, type Match, language } from '../../packages/contracts'
 
 const starter = {
@@ -230,12 +230,12 @@ function Workspace(props: Props | { m?: never }) {
         <div>
           {m?.puzzle?.difficulty && (
             <span className="topic">
-              {item ? labelFor(item) + ' · CodeClash edition' : m.puzzle.topic} ·{' '}
+              {item ? labelFor(item) + (item.pair ? '' : ' · CodeClash edition') : m.puzzle.topic} ·{' '}
               {m.puzzle.difficulty}
             </span>
           )}
           <h2>{puzzle.title}</h2>
-          <p>{puzzle.prompt}</p>
+          <p style={{ whiteSpace: 'pre-line' }}>{puzzle.prompt}</p>
           {m?.puzzle?.format && (
             <>
               <h3>Input &amp; output</h3>

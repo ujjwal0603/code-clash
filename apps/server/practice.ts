@@ -1,3 +1,5 @@
+import { pool, tx } from '../../packages/db'
+import { allCards, lastPairDay, lastSingleDay } from '../../packages/contracts/catalog'
 import { type Difficulty } from '../../packages/contracts'
 
 type Entry = {
@@ -8,8 +10,6 @@ type Entry = {
   topic: string
   level: Difficulty
 }
-let cache: Entry[] = []
-let next = 0
 let refresh: Promise<void> | undefined
 // The feed contains public problem metadata only. Neither accounts nor source code are sent.
 export function readFeed(data: unknown) {
@@ -42,12 +42,12 @@ export function readFeed(data: unknown) {
     )
       continue
     const level: Difficulty = rating < 1200 ? 'Easy' : rating < 1600 ? 'Medium' : 'Hard'
-    if (counts[level] >= 36) continue
+    if (counts[level] >= 120) continue
     const topic = tags.find((x) => typeof x === 'string' && x.length < 30) ?? 'Algorithms'
     counts[level]++
     seen.add(name)
     items.push({ contestId, index, name, rating, topic, level })
-    if (items.length === 108) break
+    if (items.length === 360) break
   }
   return items
 }
@@ -67,19 +67,82 @@ async function fetchFeed() {
   }
   const items = readFeed(JSON.parse(Buffer.concat(chunks).toString()))
   if (!items.length) throw Error('No rated problems')
-  cache = items
-  next = Date.now() + 6 * 3600_000
+  return items
 }
-export async function practice() {
-  if (process.env.NODE_ENV === 'test') return { items: [] }
-  if (Date.now() >= next && !refresh) {
-    next = Date.now() + 15 * 60000
-    refresh = fetchFeed()
-      .catch(() => {})
+
+// Claim a short lease before the network call. Restarting a worker must not
+// re-download the index or erase the last known good set of links.
+async function refreshFeed() {
+  const claim = await pool.query(`update release_calendar set retry_after=now()+interval '6 hours'
+    where name='library-v1' and cf_synced is distinct from (now() at time zone 'Asia/Kolkata')::date
+    and (retry_after is null or retry_after<=now())
+    returning (now() at time zone 'Asia/Kolkata')::date::text as day`)
+  if (!claim.rowCount) return
+  const items = await fetchFeed()
+  await tx(async (c) => {
+    await c.query(
+      `insert into cf_feed(code,info)
+      select distinct on (item->>'contestId',item->>'index') (item->>'contestId') || (item->>'index'),item
+      from jsonb_array_elements($1::jsonb) item
+      on conflict (code) do update set info=excluded.info where cf_feed.info<>excluded.info`,
+      [JSON.stringify(items)],
+    )
+    await c.query(
+      "update release_calendar set cf_synced=$1, retry_after=null where name='library-v1'",
+      [claim.rows[0].day],
+    )
+  })
+}
+export function syncLinks() {
+  if (process.env.NODE_ENV !== 'production' || process.env.OFFLINE_LINKS === '1') return
+  if (!refresh)
+    refresh = refreshFeed()
+      .catch(() => {
+        console.warn('Codeforces feed unavailable. Keeping saved links.')
+      })
       .finally(() => {
         refresh = undefined
       })
+  return refresh
+}
+
+export async function practice() {
+  const { rows } = await pool.query<{ info: Entry }>(
+    `select info from cf_feed order by imported_on desc, (info->>'contestId')::int desc,code asc`,
+  )
+  return { items: rows.map((r) => r.info) }
+}
+
+export async function calendar() {
+  const {
+    rows: [state],
+  } = await pool.query(`select d.elapsed,d.today,d.remaining_ms,
+   (select cf_synced::text from release_calendar where name='library-v1') cf_date
+   from library_day d`)
+  const elapsed: number = state.elapsed
+  const unlocked = allCards.filter((card) => (card.release ?? 0) <= elapsed)
+  const today = unlocked.filter((card) => card.release === elapsed)
+  // After the last new combination, rotate a pair of existing favourites.
+  const picks =
+    elapsed === 0
+      ? ['lc1480', 'cf791A']
+      : elapsed <= lastPairDay
+        ? today.map((c) => c.key)
+        : ['LeetCode', 'Codeforces'].map((src) => {
+            const singles = unlocked.filter((c) => !c.pair && c.source === src)
+            return singles[elapsed % singles.length].key
+          })
+  return {
+    day: state.today,
+    elapsed,
+    refreshInMs: state.remaining_ms,
+    picks,
+    added: today.length,
+    scheduled: Math.max(0, lastPairDay - elapsed),
+    singles: unlocked.filter((c) => !c.pair).length,
+    remixes: unlocked.filter((c) => c.pair).length,
+    upcoming:
+      elapsed >= lastPairDay ? 'rotation' : elapsed >= lastSingleDay ? 'remixes' : 'editions',
+    linksUpdated: state.cf_date,
   }
-  if (!cache.length && refresh) await refresh
-  return { items: cache }
 }

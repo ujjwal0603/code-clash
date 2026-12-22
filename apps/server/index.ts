@@ -1,5 +1,5 @@
 import Fastify from 'fastify'
-import { practice } from './practice'
+import { practice, calendar, syncLinks } from './practice'
 import { Server } from 'socket.io'
 import { resolve } from 'node:path'
 import { ZodError } from 'zod'
@@ -230,6 +230,7 @@ app.route({
       check(puzzles.rowCount, 'No playable puzzles loaded', 503)
       return { ok: true }
     }
+    if (path === 'library' && !write) return calendar()
     if (path === 'practice' && !write) return practice()
     if (path === 'capabilities' && !write) {
       const judge = await tx(available),
@@ -436,6 +437,9 @@ async function sweep() {
 const safe = (fn: () => Promise<unknown>) => () =>
   !parked && void fn().catch(() => console.warn('Maintenance delayed'))
 const timers = [
+  setInterval(() => {
+    void syncLinks()
+  }, 15 * 60_000),
   setInterval(safe(sweep), 250),
   setInterval(
     safe(async () => {
@@ -463,6 +467,7 @@ await app.listen({
   host: prod ? '0.0.0.0' : '127.0.0.1',
 })
 console.log('CodeClash', origin)
+void syncLinks()
 for (const sig of ['SIGTERM', 'SIGINT'])
   process.once(sig, async () => {
     timers.forEach(clearInterval)

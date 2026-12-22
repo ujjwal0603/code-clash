@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto'
 import { one, type DB } from '../../packages/db'
 import { levelFor, type Difficulty, type Pace } from '../../packages/contracts'
 import { deal } from '../../content/private/editions'
-import { editions, type Track } from '../../packages/contracts/catalog'
+import { allCards, type Track } from '../../packages/contracts/catalog'
 import { generate } from '../../content/private/challenges'
 
 // Stable puzzles are still playable, including matches started before the generator was deployed.
@@ -20,7 +20,7 @@ const classic: Record<string, [Difficulty, string]> = {
 }
 
 type History = { id: string; plays: number; seenAt: number; age: number; topic: string }
-const byKey = new Map(editions.map((e) => [e.key, e]))
+const byKey = new Map(allCards.map((e) => [e.key, e]))
 
 // Each candidate carries the most recent exposure of either player. Work within the
 // allowed source and Elo band only. Shuffle ties so repeat cycles are not predictable.
@@ -90,7 +90,8 @@ export async function chooseCode(
    coalesce(r.age,0) age,coalesce(r.plays,0) plays,
    coalesce(extract(epoch from r.played),0)::float8 "seenAt"
   from puzzles p left join recent r on r.puzzle_id=p.id
-  where p.enabled and p.kind='code'`,
+  where p.enabled and p.kind='code'
+  and coalesce((p.private_spec->>'release')::int,0)<=(select elapsed from library_day)`,
     [ids, !!options.ranked],
   )
 

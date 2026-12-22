@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { sources, editions } from './catalog'
+import { sources, allCards } from './catalog'
 export const uuid = z.uuid()
 export const nickname = z
   .string()
@@ -17,8 +17,8 @@ export const levelFor = (elo: number): Difficulty =>
   elo < 1300 ? 'Easy' : elo < 1600 ? 'Medium' : 'Hard'
 const editionKey = z
   .string()
-  .max(16)
-  .refine((key) => editions.some((e) => e.key === key))
+  .max(20)
+  .refine((key) => allCards.some((e) => e.key === key))
 export const botRequest = z
   .strictObject({
     pace,

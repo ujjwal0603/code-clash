@@ -93,6 +93,7 @@ function inputs(keys: readonly Key[], linked: boolean) {
     block(java, 12) +
     '            // Print one answer for this case.\n            System.out.println(0);\n        }\n    }\n}'
   return {
+    parser: { cpp, java, py, description: format.join(', then ') },
     starters: { cpp: cxx, java: j, python3 },
     format:
       'Read T (1–20) first. Each of the next T lines contains ' +

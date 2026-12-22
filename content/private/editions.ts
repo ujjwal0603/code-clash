@@ -1,13 +1,23 @@
-import { editions } from '../../packages/contracts/catalog'
+import { remix } from './remix'
+import { allCards } from '../../packages/contracts/catalog'
 import { id } from './seed'
 import { interview } from './interview'
 import { contests } from './contests'
 import { moreInterviews } from './more-interviews'
 import { moreContests } from './more-contests'
-const problems = { ...interview, ...contests, ...moreInterviews, ...moreContests }
-export const bank = editions.map((item) => {
-  const problem = problems[item.key as keyof typeof problems]
+import { releases } from './releases'
+const problems = { ...interview, ...contests, ...moreInterviews, ...moreContests, ...releases }
+const puzzles = new Map<
+  string,
+  Pick<typeof releases.lc9, 'prompt' | 'starters' | 'format' | 'make'>
+>()
+export const bank = allCards.map((item) => {
+  const part = (key: string) => releases[key as keyof typeof releases]
+  const problem = item.pair
+    ? remix(part(item.pair[0]), part(item.pair[1]))
+    : problems[item.key as keyof typeof problems]
   if (!problem) throw Error('Missing judge for ' + item.key)
+  puzzles.set(item.key, problem)
   return {
     id: id('edition/' + item.key),
     kind: 'code',
@@ -20,13 +30,13 @@ export const bank = editions.map((item) => {
       prompt: problem.prompt,
       code: problem.starters.python3,
     },
-    priv: { edition: item.key },
+    priv: { edition: item.key, ...(item.release ? { release: item.release } : {}) },
   }
 })
 export function deal(key: string) {
   const card = bank.find((r) => r.priv.edition === key)
   if (!card) throw Error('Unknown edition')
-  const { make, starters, format } = problems[key as keyof typeof problems]
+  const { make, starters, format } = puzzles.get(key)!
   const priv = make()
   return {
     pub: {

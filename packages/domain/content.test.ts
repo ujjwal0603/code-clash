@@ -1,8 +1,11 @@
 import { it, expect } from 'vitest'
+import { extraHunts } from '../../content/private/hunts'
 import { hunts, duels } from '../../content/private/seed'
 it('has unique patch keys and distinct alternatives', () => {
   expect(hunts.length).toBeGreaterThanOrEqual(12)
-  for (const p of hunts) {
+  const all = [...hunts, ...extraHunts]
+  expect(new Set(all.map((h) => h.id)).size).toBe(36)
+  for (const p of all) {
     expect(new Set(p.pub.options.map((o) => o.text)).size).toBe(4)
     expect(p.pub.options.filter((o) => o.id === p.priv.correctId)).toHaveLength(1)
   }

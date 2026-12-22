@@ -1,7 +1,48 @@
 import { useState, useEffect } from 'react'
 import { ArrowRight, ArrowUpRight, RefreshCw } from 'lucide-react'
 import { levelFor, type Difficulty } from '../../packages/contracts'
-import { editions, labelFor, type Edition } from '../../packages/contracts/catalog'
+import { allCards, labelFor, type Edition } from '../../packages/contracts/catalog'
+
+type Calendar = {
+  day: string
+  elapsed: number
+  picks: string[]
+  singles: number
+  remixes: number
+  added: number
+  upcoming: 'editions' | 'remixes' | 'rotation'
+  refreshInMs: number
+  linksUpdated: string | null
+}
+
+function useCalendar() {
+  const [calendar, set] = useState<Calendar>()
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    const controller = new AbortController()
+    async function load() {
+      let next = 60000
+      try {
+        const res = await fetch('/api/v1/library', { cache: 'no-store', signal: controller.signal })
+        if (res.ok) {
+          const current: Calendar = await res.json()
+          if (controller.signal.aborted) return
+          set(current)
+          next = Math.max(1000, current.refreshInMs + 300)
+        }
+      } catch {
+        /* Keep the last known library until the server is reachable again. */
+      }
+      if (!controller.signal.aborted) timer = setTimeout(load, next)
+    }
+    void load()
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [])
+  return calendar
+}
 
 type Problem = {
   contestId: number
@@ -53,6 +94,9 @@ type Props = {
   onSolve: (edition: Edition) => void
 }
 export function Practice({ player, rating, disabled, onSolve }: Props) {
+  const calendar = useCalendar()
+  const editions = allCards.filter((e) => (e.release ?? 0) <= (calendar?.elapsed ?? 0))
+  const featured = editions.filter((e) => calendar?.picks.includes(e.key))
   const [query, search] = useState('')
   const [fresh, onlyFresh] = useState(false)
   const [history, remember] = useState<Progress[] | undefined>(player ? undefined : [])
@@ -84,11 +128,13 @@ export function Practice({ player, rating, disabled, onSolve }: Props) {
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [provider])
+  }, [provider, calendar?.day])
   const fetched = feed.filter((p) => p.level === level)
-  const target = Math.max(800, rating - 200)
-  const cf = (fetched.length >= 3 ? fetched : saved.filter((p) => p.level === level)).sort(
-    (a, b) => Math.abs(a.rating - target) - Math.abs(b.rating - target),
+  const links = fetched.length ? fetched : saved.filter((p) => p.level === level)
+  const cf = links.filter((p) =>
+    (p.contestId + p.index + ' ' + p.name + ' ' + p.topic)
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
   )
 
   const extra = provider === 'Extra links'
@@ -123,9 +169,45 @@ export function Practice({ player, rating, disabled, onSolve }: Props) {
       </div>
       <p>
         {extra
-          ? 'Additional Codeforces links open externally. Choose a source tab to solve inside CodeClash.'
-          : `${editions.length} playable problems. Practise against Tempo Bot without changing Elo. Ranked duels favour unseen questions.`}
+          ? 'External Codeforces practice · ' +
+            (fetched.length
+              ? 'Saved links' + (calendar?.linksUpdated ? ' from ' + calendar.linksUpdated : '')
+              : 'Starter links') +
+            '. These open on Codeforces.'
+          : `${calendar?.singles ?? editions.length} playable problems${calendar?.remixes ? ' + ' + calendar.remixes + ' remixes' : ''}. Practise against Tempo Bot without changing Elo.`}
       </p>
+      {!extra && calendar && featured.length === 2 && (
+        <section className="dailyPicks" aria-label="Today’s coding challenges">
+          <div className="dailyIntro">
+            <strong>
+              {calendar.added === 0
+                ? 'Today’s picks'
+                : calendar.added === 2
+                  ? 'New today'
+                  : calendar.added + ' new today'}
+            </strong>
+            <span>
+              {calendar.upcoming === 'rotation'
+                ? 'Picks rotate'
+                : calendar.upcoming === 'remixes'
+                  ? 'New remixes'
+                  : 'Two new problems'}{' '}
+              at midnight IST
+            </span>
+          </div>
+          {featured.map((card) => (
+            <button key={card.key} disabled={disabled} onClick={() => onSolve(card)}>
+              <span>
+                {labelFor(card)} · {card.difficulty}
+                {progress.get(card.key)?.solved ? ' · Solved' : ''}
+              </span>
+              <strong>
+                {card.title} <ArrowRight size={15} />
+              </strong>
+            </button>
+          ))}
+        </section>
+      )}
       <div className="libraryFilters">
         {(['LeetCode', 'Codeforces', 'Extra links'] as const).map((p) => (
           <button
@@ -158,6 +240,20 @@ export function Practice({ player, rating, disabled, onSolve }: Props) {
           ))}
         </select>
       </div>
+      {extra && (
+        <div className="poolTools">
+          <input
+            type="search"
+            aria-label="Search external Codeforces links"
+            placeholder="Search Codeforces titles, topics or numbers"
+            value={query}
+            onChange={(e) => {
+              search(e.target.value)
+              setStart(0)
+            }}
+          />
+        </div>
+      )}
       {!extra && (
         <div className="poolTools">
           <input
@@ -192,7 +288,7 @@ export function Practice({ player, rating, disabled, onSolve }: Props) {
       <div>
         {!size && (
           <div className="emptyPool">
-            {!remaining && fresh
+            {!extra && !remaining && fresh
               ? 'You’ve tried every problem in this set.'
               : 'No matches in this source and level.'}{' '}
             <button

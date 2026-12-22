@@ -2,11 +2,131 @@ import { it, expect } from 'vitest'
 import { bank, deal } from '../../content/private/editions'
 import { interview } from '../../content/private/interview'
 import { contests } from '../../content/private/contests'
-import { editions } from '../contracts/catalog'
+import { editions, allCards, remixes, lastPairDay, lastSingleDay } from '../contracts/catalog'
 import { botRequest, queue, puzzle } from '../contracts'
 
-it('validates the public samples and final batches for all 108 editions', () => {
+it('validates the public samples and final batches for all single problems', () => {
   const answers: Record<string, string> = {
+    lc1480: '2 1 5\n0 0',
+    lc9: 'YES\nNO',
+    lc344: 'tibro\na',
+    lc136: '2\n-9',
+    lc412: '1 2 Fizz 4 Buzz\n1',
+    lc69: '5\n7',
+    lc58: '3\n1',
+    lc349: '-3 2\nNONE',
+    lc383: 'YES\nNO',
+    lc485: '2\n0',
+    lc231: 'YES\nNO',
+    lc66: '1 0 0\n4 3',
+    lc905: '4 2 3 1\n5',
+    lc509: '13\n0',
+    lc2682: '4 5\nNONE',
+    lc724: '1\n-1',
+    lc326: 'YES\nNO',
+    lc1512: '4\n0',
+    lc389: 'd\nx',
+    lc28: '1\n-1',
+    cf791A: '2\n1',
+    cf263A: '4\n0',
+    cf236A: 'CHAT WITH HER!\nIGNORE HIM!',
+    cf59A: 'help\nDOGS',
+    cf546A: '13\n0',
+    cf677A: '4\n2',
+    cf41A: 'YES\nNO',
+    cf110A: 'YES\nNO',
+    cf734A: 'Anton\nFriendship',
+    cf705A: 'I hate it\nI hate that I love it',
+    cf1030A: 'HARD\nEASY',
+    cf1328A: '2\n0',
+    cf467A: '2\n0',
+    cf1167A: 'YES\nNO',
+    cf977A: '50\n1',
+    cf136A: '3 1 2\n1',
+    cf520A: 'YES\nNO',
+    cf266B: 'BGBG\nGGB',
+    cf1335A: '3\n1',
+    cf443A: '2\n0',
+    lc347: '2 4\n3',
+    lc128: '3\n1',
+    lc75: '0 1 2 2\n0',
+    lc36: 'YES\nNO',
+    lc152: '24\n0',
+    lc34: '1 2\n-1 -1',
+    lc189: '3 4 1 2\n2 1',
+    lc122: '6\n0',
+    lc45: '2\n-1',
+    lc91: '3\n0',
+    lc139: 'YES\nNO',
+    lc56: '1 4 6 7\n1 3',
+    lc567: 'YES\nNO',
+    lc647: '6\n3',
+    lc134: '1\n-1',
+    lc221: '4\n0',
+    lc518: '4\n0',
+    lc416: 'YES\nNO',
+    lc875: '4\n9',
+    lc287: '2\n1',
+    cf118A: '.c.d\n-1',
+    cf1352B: 'YES\nNO',
+    cf1352C: '10\n7',
+    cf58A: 'YES\nNO',
+    cf158B: '4\n1',
+    cf25A: '3\n1',
+    cf456A: 'Happy Alex\nPoor Alex',
+    cf466A: '12\n2',
+    cf1352D: '3 3 3\n1 7 0',
+    cf1360B: '1\n0',
+    cf1360D: '3\n7',
+    cf479A: '9\n8',
+    cf479B: '2\n1',
+    cf405A: '1 3 4\n2',
+    cf580B: '13\n3',
+    cf1324A: 'YES\nNO',
+    cf1324B: 'YES\nNO',
+    cf1324C: '3\n1',
+    cf1324D: '2\n0',
+    cf489B: '2\n0',
+    lc32: '4\n0',
+    lc132: '1\n0',
+    lc51: '2\n0',
+    lc828: '10\n8',
+    lc315: '2 1 1 0\n0 0',
+    lc214: 'bbabb\nracecar',
+    lc2392: 'YES\nNO',
+    lc330: '1\n0',
+    lc403: 'YES\nNO',
+    lc154: '0\n3',
+    lc420: '5\n0',
+    lc233: '6\n0',
+    lc1354: 'YES\nNO',
+    lc862: '3\n-1',
+    lc1220: '5\n10',
+    lc458: '5\n0',
+    lc1547: '16\n8',
+    lc600: '5\n1',
+    lc1402: '14\n0',
+    lc164: '3\n0',
+    cf363D: '2 6\n0 0',
+    cf545D: '3\n1',
+    cf455B: 'First\nSecond',
+    cf455C: '3\n1',
+    cf431D: '1\n2',
+    cf276D: '7\n0',
+    cf414C: '2 4\n0',
+    cf466D: '2\n0',
+    cf339C: 'YES\nNO',
+    cf607A: '1\n0',
+    cf492C: '4\n0',
+    cf492D: 'Vanya Both Both Vanya\nBoth',
+    cf706D: '6 2\n0',
+    cf546D: '3\n0',
+    cf1352E: '3\n0',
+    cf1352F: 'NO\nYES',
+    cf1360E: 'NO\nYES',
+    cf479C: '7\n4',
+    cf1352G: '2\n0',
+    cf1360F: 'YES\nNO',
     lc217: 'YES\nNO',
     lc242: 'YES\nNO',
     lc268: '3\n0',
@@ -116,13 +236,13 @@ it('validates the public samples and final batches for all 108 editions', () => 
     cf706C: '0\n3',
     cf20C: '1 2 3 4\n-1',
   }
-  expect(bank.length).toBe(108)
-  expect(new Set(bank.map((p) => p.pub.prompt)).size).toBe(108)
-  expect(new Set(bank.map((p) => p.pub.title)).size).toBe(108)
-  expect(new Set(bank.map((b) => b.id)).size).toBe(108)
+  expect(bank.length).toBe(allCards.length)
+  expect(new Set(bank.map((p) => p.pub.prompt)).size).toBe(allCards.length)
+  expect(new Set(bank.map((p) => p.pub.title)).size).toBe(allCards.length)
+  expect(new Set(bank.map((b) => b.id)).size).toBe(allCards.length)
   for (const source of ['LeetCode', 'Codeforces'])
     for (const level of ['Easy', 'Medium', 'Hard']) {
-      expect(editions.filter((e) => e.source === source && e.difficulty === level)).toHaveLength(18)
+      expect(editions.filter((e) => e.source === source && e.difficulty === level)).toHaveLength(38)
     }
   for (const item of editions) {
     const { pub, priv } = deal(item.key)
@@ -191,3 +311,29 @@ it('keeps the card picker out of the ranked queue', () => {
   )
   expect(botRequest.safeParse({ pace: 'blitz', edition: 'cf0' }).success).toBe(false)
 })
+
+it('opens two daily cards and checks every generated two-part challenge', () => {
+  expect(editions).toHaveLength(228)
+  expect(allCards.filter((x) => !x.release)).toHaveLength(144)
+  for (let d = 1; d <= lastPairDay; d++) {
+    const items = allCards.filter((x) => x.release === d)
+    expect(items.map((p) => p.source).sort()).toEqual(['Codeforces', 'LeetCode'])
+    expect(items.every((p) => !!p.pair === d > lastSingleDay)).toBe(true)
+  }
+  expect(new Set(remixes.map((p) => p.pair!.slice().sort().join('/'))).size).toBe(730)
+  for (const item of remixes) {
+    const { pub, priv } = deal(item.key)
+    expect(puzzle.safeParse(pub).success).toBe(true)
+    expect(botRequest.safeParse({ pace: 'rapid', edition: item.key }).success).toBe(true)
+    const rows = priv.final.input.split('\n').slice(1)
+    expect(rows).toHaveLength(16)
+    expect(rows.filter((s) => s.startsWith('1 '))).toHaveLength(8)
+    expect(rows.filter((s) => s.startsWith('2 '))).toHaveLength(8)
+    expect(priv.final.expected.split('\n')).toHaveLength(16)
+    expect(priv.final.expected).not.toMatch(/undefined|NaN|Infinity/)
+    expect(priv.sample.expected).toBe(
+      item.pair!.map((p) => deal(p).priv.sample.expected.split('\n')[0]).join('\n'),
+    )
+    expect(priv.final.input.length).toBeLessThan(16000)
+  }
+}, 15000)

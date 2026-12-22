@@ -16,7 +16,7 @@ async function checkRotations(db: import('pg').Pool, ids: string[]) {
       await client.query('update players set rating=$1 where id=any($2)', [rating, ids])
       for (const track of ['LeetCode', 'Codeforces', 'Mixed'] as const) {
         await client.query('savepoint series')
-        const size = track === 'Mixed' ? 36 : 18
+        const size = track === 'Mixed' ? 48 : 24
         const recent: string[] = []
         for (let round = 0; round < 2; round++) {
           const seen = new Set<string>()
@@ -173,6 +173,27 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
       await wait(150)
     const a = await guest('Ada'),
       b = await guest('Bin')
+    const puzzle = await a.call('daily')
+    expect((await b.call('daily')).puzzle).toEqual(puzzle.puzzle)
+    const answer = { day: puzzle.day, patchId: puzzle.puzzle.options[0].id }
+    await a.call('daily/answers', answer)
+    await expect(a.call('daily/answers', answer)).rejects.toMatchObject({ status: 409 })
+    expect((await a.call('daily')).answer.patch_id).toBe(answer.patchId)
+    expect((await b.call('daily')).answer).toBeUndefined()
+    const firstDay = await a.call('library')
+    expect(firstDay).toMatchObject({
+      singles: 144,
+      added: 36,
+      remixes: 0,
+      elapsed: 0,
+      picks: ['lc1480', 'cf791A'],
+    })
+    expect(firstDay.refreshInMs).toBeGreaterThan(0)
+    expect(firstDay.refreshInMs).toBeLessThanOrEqual(86400000)
+    await expect(a.call('rooms/bot', { pace: 'rapid', edition: 'lc58' })).rejects.toMatchObject({
+      status: 404,
+    })
+    expect((await a.call('me')).state).toBe('free')
     await db.query('update players set blitz_rating=1700,rating=1100 where id=$1', [a.id])
     await a.call('queue', { pace: 'blitz', track: 'Codeforces' })
     const key = randomUUID()
@@ -258,6 +279,32 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     expect((await b.call(paired)).puzzle).toEqual(h.puzzle)
     expect(h.ranked).toBe(true)
     await checkRotations(db, [a.id, b.id])
+    for (const elapsed of [1, 2, 42, 43, 407, 408]) {
+      await db.query(
+        "update release_calendar set launched=(now() at time zone 'Asia/Kolkata')::date-$1::int",
+        [elapsed],
+      )
+      const page = await a.call('library')
+      expect(page.singles).toBe(Math.min(228, 144 + 2 * elapsed))
+      expect(page.remixes).toBe(2 * Math.max(0, Math.min(elapsed, 407) - 42))
+      expect(page.added).toBe(elapsed === 408 ? 0 : 2)
+      expect(page.picks).toHaveLength(2)
+      const c = await db.connect()
+      try {
+        for (const edition of page.picks) {
+          const pick = await chooseCode(c, [a.id], 'rapid', undefined, { edition })
+          expect(pick?.variant.pub.edition).toBe(edition)
+          if (!pick || !('priv' in pick.variant)) throw Error('Missing generated tests')
+          expect(pick.variant.priv.final.expected.split('\n')).toHaveLength(16)
+        }
+        if (elapsed === 1)
+          expect(
+            await chooseCode(c, [a.id], 'rapid', undefined, { edition: 'lc189' }),
+          ).toBeUndefined()
+      } finally {
+        c.release()
+      }
+    }
   } finally {
     stub.close()
     await app.stop()

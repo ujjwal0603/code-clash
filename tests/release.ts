@@ -3,6 +3,8 @@ import { execFileSync, spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { env, pool } from '../packages/db'
 import pg from 'pg'
+import { extraHunts } from '../content/private/hunts'
+import { duels, hunts } from '../content/private/seed'
 import { templates } from '../content/private/challenges'
 const url = new URL(env.DATABASE_URL!)
 if (!['127.0.0.1', 'localhost'].includes(url.hostname) || env.NODE_ENV === 'production')
@@ -13,6 +15,7 @@ url.searchParams.set('options', '-c search_path=' + schema + ' -c timezone=UTC')
 const settings = {
   ...env,
   NODE_ENV: 'production',
+  OFFLINE_LINKS: '1',
   PUBLIC_ORIGIN: 'https://play.example.org',
   DATABASE_URL: url.href,
   PORT: '3043',
@@ -37,7 +40,7 @@ try {
   run('scripts/production-seed.ts')
   assert.equal(
     (await db.query('select count(*) from puzzles')).rows[0].count,
-    String(30 + templates.length),
+    String(duels.length + hunts.length + extraHunts.length + templates.length),
   )
   const server = spawn(process.execPath, ['--import', 'tsx', 'apps/server/index.ts'], {
     env:

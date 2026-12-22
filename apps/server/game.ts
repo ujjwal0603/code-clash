@@ -125,6 +125,7 @@ export async function make(
           edition: bot?.edition,
         })
       : await chooseHunt(c, ids, huntLanguage, last)
+  if (bot?.edition) check(puzzle, 'This problem is not available yet', 404)
   check(puzzle, 'No puzzles loaded', 503)
   const m = await one(
     c,

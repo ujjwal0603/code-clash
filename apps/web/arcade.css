@@ -18,7 +18,7 @@
   padding: 7px 13px;
   font-size: 14px;
 }
-.languageBar button[aria-pressed='true'] {
+.languageBar button[aria-pressed="true"] {
   background: #ffdc63;
   color: var(--ink);
   border: 2px solid var(--ink);
@@ -61,7 +61,7 @@
   margin-left: auto;
   font-size: 14px;
 }
-.rating input[type='range'] {
+.rating input[type="range"] {
   height: 22px;
   min-height: 0;
   padding: 0;
@@ -231,7 +231,7 @@ summary {
   padding: 10px 15px;
   background: var(--base);
 }
-.paces button[aria-pressed='true'] {
+.paces button[aria-pressed="true"] {
   color: white;
   background: #4337bc;
   box-shadow: 2px 2px var(--ink);
@@ -379,7 +379,7 @@ a.privacy {
 .libraryFilters select {
   margin-left: auto;
 }
-.libraryFilters button[aria-pressed='true'] {
+.libraryFilters button[aria-pressed="true"] {
   background: #473cc5;
   color: white;
 }
@@ -637,7 +637,7 @@ a.privacy {
   padding: 9px 12px;
   font-size: 14px;
 }
-.poolTools button[aria-pressed='true'] {
+.poolTools button[aria-pressed="true"] {
   background: #ffdf70;
 }
 .playedState {
@@ -668,5 +668,58 @@ a.privacy {
   .poolTools span,
   .poolTools button {
     font-size: 13px;
+  }
+}
+
+.dailyPicks {
+  display: grid;
+  grid-template-columns: 0.8fr 1fr 1fr;
+  align-items: stretch;
+  gap: 10px;
+  border: var(--line);
+  border-radius: 12px;
+  background: #edeaff;
+  padding: 12px;
+  margin: 0 0 18px;
+}
+.dailyPicks .dailyIntro,
+.dailyPicks button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 9px 12px;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dailyPicks .dailyIntro strong {
+  font-size: 20px;
+}
+.dailyPicks span {
+  font-size: 13px;
+  line-height: 1.35;
+  color: #514e60;
+  font-weight: 600;
+}
+.dailyPicks button {
+  border: var(--line);
+  background: var(--base);
+  border-radius: 8px;
+  font-size: 16px;
+}
+.dailyPicks button:hover:not(:disabled) {
+  background: #ffdf70;
+}
+.dailyPicks button svg {
+  vertical-align: middle;
+}
+@media (max-width: 740px) {
+  .dailyPicks {
+    grid-template-columns: 1fr;
+  }
+  .dailyPicks .dailyIntro {
+    padding: 1px 3px;
   }
 }

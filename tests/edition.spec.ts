@@ -4,6 +4,11 @@ test('the local problem library opens a real editor and shows the judge on the s
   page,
 }) => {
   await page.goto('http://localhost:5192/')
+  const picks = page.getByRole('region', { name: 'Today’s coding challenges' })
+  await expect(picks.getByRole('button')).toHaveCount(2)
+  await expect(picks).toContainText('Bear and Big Brother')
+  await expect(picks).toContainText('Running Sum of 1d Array')
+  await expect(page.getByText(/144 playable problems/)).toBeVisible()
   await page
     .locator('.studyCard')
     .filter({ hasText: 'Two Sum' })
@@ -33,7 +38,7 @@ test('the local problem library opens a real editor and shows the judge on the s
   await expect(page.getByText('Room closed')).toBeVisible()
   await page.getByRole('button', { name: 'Back to arcade' }).click()
   const search = page.getByRole('searchbox', { name: 'Search practice problems' })
-  await expect(page.getByText('1 of 18 tried · 0 solved')).toBeVisible()
+  await expect(page.getByText('1 of 24 tried · 0 solved')).toBeVisible()
   await expect(page.locator('.studyCard').filter({ hasText: 'Two Sum' })).toHaveCount(0)
   await search.fill('Two Sum')
   await expect(page.locator('.playedState')).toHaveText('Tried')
@@ -42,6 +47,6 @@ test('the local problem library opens a real editor and shows the judge on the s
   await search.fill('roman')
   await expect(page.locator('.studyCard strong')).toHaveText('Roman to Integer')
   await page.reload()
-  await expect(page.getByText('1 of 18 tried · 0 solved')).toBeVisible()
+  await expect(page.getByText('1 of 24 tried · 0 solved')).toBeVisible()
   await expect(page.getByRole('button', { name: /Unplayed/ })).toBeEnabled()
 })
