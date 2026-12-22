@@ -604,3 +604,69 @@ a.privacy {
 .duel .actions button {
   white-space: nowrap;
 }
+
+.browsePages,
+.poolTools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.browsePages span,
+.poolTools span {
+  color: #514e60;
+  font-size: 14px;
+  font-weight: 600;
+}
+.poolTools {
+  margin: 0 0 16px;
+}
+.poolTools input {
+  flex: 1 1 235px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--base);
+  border: var(--line);
+  border-radius: 8px;
+  font-size: 15px;
+}
+.poolTools button {
+  border: var(--line);
+  border-radius: 8px;
+  background: var(--base);
+  padding: 9px 12px;
+  font-size: 14px;
+}
+.poolTools button[aria-pressed='true'] {
+  background: #ffdf70;
+}
+.playedState {
+  display: inline-block;
+  margin-left: 8px;
+  background: #dcf3e0;
+  color: #215639;
+  border-radius: 5px;
+  padding: 2px 5px;
+  letter-spacing: 0;
+}
+.emptyPool {
+  grid-column: 1/-1;
+  font-size: 15px;
+}
+.emptyPool button {
+  text-decoration: underline;
+  color: #4337bc;
+}
+@media (max-width: 600px) {
+  .poolTools input {
+    flex-basis: 100%;
+  }
+  .poolTools {
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .poolTools span,
+  .poolTools button {
+    font-size: 13px;
+  }
+}

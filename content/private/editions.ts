@@ -2,7 +2,9 @@ import { editions } from '../../packages/contracts/catalog'
 import { id } from './seed'
 import { interview } from './interview'
 import { contests } from './contests'
-const problems = { ...interview, ...contests }
+import { moreInterviews } from './more-interviews'
+import { moreContests } from './more-contests'
+const problems = { ...interview, ...contests, ...moreInterviews, ...moreContests }
 export const bank = editions.map((item) => {
   const problem = problems[item.key as keyof typeof problems]
   if (!problem) throw Error('Missing judge for ' + item.key)

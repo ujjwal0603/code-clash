@@ -6,6 +6,60 @@ import { readFeed } from '../apps/server/practice'
 import { evaluate } from '../apps/worker/wandbox'
 import { sandbox, wait } from './local'
 import { provider } from './provider'
+import { chooseCode } from '../apps/server/selection'
+
+async function checkRotations(db: import('pg').Pool, ids: string[]) {
+  const client = await db.connect()
+  try {
+    await client.query('begin')
+    for (const rating of [1200, 1400, 1700]) {
+      await client.query('update players set rating=$1 where id=any($2)', [rating, ids])
+      for (const track of ['LeetCode', 'Codeforces', 'Mixed'] as const) {
+        await client.query('savepoint series')
+        const size = track === 'Mixed' ? 36 : 18
+        const recent: string[] = []
+        for (let round = 0; round < 2; round++) {
+          const seen = new Set<string>()
+          for (let i = 0; i < size; i++) {
+            const pick = await chooseCode(client, ids, 'rapid', undefined, { ranked: true, track })
+            if (!pick) throw Error('Missing ' + track + ' problem')
+            expect(pick.variant.pub.difficulty).toBe(levelFor(rating))
+            expect(seen.has(pick.id)).toBe(false)
+            expect(recent.slice(-4)).not.toContain(pick.id)
+            seen.add(pick.id)
+            recent.push(pick.id)
+            const {
+              rows: [match],
+            } = await client.query(
+              `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,pace,state,starts_at,finished_at)
+                values ('code',true,$1,$2,now(),'rapid','FINISHED',clock_timestamp()-interval '1 second',clock_timestamp()) returning id`,
+              [pick.id, pick.version],
+            )
+            await client.query(
+              'insert into seats(match_id,player_id,seat_no) values($1,$2,1),($1,$3,2)',
+              [match.id, ...ids],
+            )
+          }
+          expect(seen.size).toBe(size)
+        }
+        // Split history between opponents. The one jointly unseen task must be selected.
+        await client.query(
+          `delete from seats s using matches m where m.id=s.match_id and m.state='FINISHED' and m.ranked
+          and (m.puzzle_id=$1 or (s.player_id=$2)=(m.puzzle_id=any($3)))`,
+          [recent[0], ids[0], recent.slice(1, size / 2)],
+        )
+        expect(
+          (await chooseCode(client, ids, 'rapid', undefined, { ranked: true, track }))?.id,
+        ).toBe(recent[0])
+        await client.query('rollback to savepoint series')
+        await client.query('release savepoint series')
+      }
+    }
+  } finally {
+    await client.query('rollback')
+    client.release()
+  }
+}
 
 it('generates well formed cases and independent checks for hard problems', () => {
   expect([1299, 1300, 1599, 1600].map(levelFor)).toEqual(['Easy', 'Medium', 'Medium', 'Hard'])
@@ -141,6 +195,7 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     const active = await a.call(path)
     expect(active.puzzle.difficulty).toBe('Hard')
     expect(active.puzzle.edition).toMatch(/^cf/)
+    expect(await a.call('me/library')).toEqual([])
     expect(active.explanation).toBeUndefined()
     expect(active.puzzle).toEqual((await a.call(path)).puzzle)
     const { priv } = (
@@ -157,6 +212,8 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     for (let n = 0; n < 55 && (await a.call(path)).state !== 'FINISHED'; n++) await wait(200)
     expect((await a.call(path)).winnerId).toBe(a.id)
     expect((await a.call('me')).blitz_rating).toBe(1700)
+    expect(await a.call('me/library')).toEqual([{ key: active.puzzle.edition, solved: true }])
+    expect(await b.call('me/library')).toEqual([])
     const second = await a.call('rooms/bot', { pace: 'rapid' })
     const path2 = 'matches/' + second.matchId
     await a.call(path2 + '/ready', {})
@@ -200,6 +257,7 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     expect(h.explanation).toBeUndefined()
     expect((await b.call(paired)).puzzle).toEqual(h.puzzle)
     expect(h.ranked).toBe(true)
+    await checkRotations(db, [a.id, b.id])
   } finally {
     stub.close()
     await app.stop()

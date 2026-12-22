@@ -5,8 +5,80 @@ import { contests } from '../../content/private/contests'
 import { editions } from '../contracts/catalog'
 import { botRequest, queue, puzzle } from '../contracts'
 
-it('validates the public samples and final batches for all 36 editions', () => {
+it('validates the public samples and final batches for all 108 editions', () => {
   const answers: Record<string, string> = {
+    lc217: 'YES\nNO',
+    lc242: 'YES\nNO',
+    lc268: '3\n0',
+    lc70: '5\n21',
+    lc14: 'fla\n-1',
+    lc125: 'YES\nNO',
+    lc169: '3\n-4',
+    lc338: '0 1 1 2 1\n0 1',
+    lc35: '2\n1',
+    lc387: '4\n-1',
+    lc202: 'YES\nNO',
+    lc13: '42\n1904',
+    lc11: '10\n6',
+    lc15: '2\n1',
+    lc33: '3\n-1',
+    lc55: 'YES\nNO',
+    lc62: '10\n1',
+    lc72: '3\n0',
+    lc198: '14\n13',
+    lc215: '6\n-7',
+    lc238: '-3 -2 6\n28 0 0',
+    lc560: '3\n6',
+    lc739: '1 3 1 1 0\n0 0 0',
+    lc1143: '3\n0',
+    lc10: 'YES\nNO',
+    lc41: '2\n1',
+    lc85: '6\n0',
+    lc115: '3\n6',
+    lc135: '5\n4',
+    lc312: '9\n35',
+    lc354: '3\n1',
+    lc410: '10\n7',
+    lc493: '2\n0',
+    lc629: '2\n6',
+    lc871: '2\n-1',
+    lc123: '9\n0',
+    cf4A: 'NO\nYES',
+    cf71A: 'd9t\nstudio',
+    cf50A: '7\n6',
+    cf282A: '-1\n2',
+    cf112A: '0\n1',
+    cf339A: '1+1+2+3\n2',
+    cf116A: '5\n3',
+    cf344A: '3\n1',
+    cf617A: '4\n5',
+    cf271A: '2013\n2014',
+    cf363B: '2\n1',
+    cf230A: 'YES\nNO',
+    cf706B: '0 2 4\n0 1',
+    cf977C: '-1\n5',
+    cf489C: '19 91\n100 100',
+    cf550A: 'NO\nYES',
+    cf492B: '2.5\n4.0',
+    cf230B: 'YES YES NO NO\nYES NO NO',
+    cf313B: '3 2 0\n0',
+    cf545C: '3\n2',
+    cf580C: '1\n1',
+    cf327A: '4\n2',
+    cf276C: '20\n9',
+    cf1360C: 'YES\nNO',
+    cf25C: '9 6\n5',
+    cf61E: '2\n4',
+    cf448C: '3\n3',
+    cf118D: '1\n6',
+    cf474F: '2 3\n0',
+    cf466C: '2\n3',
+    cf414B: '5\n4',
+    cf459D: '1\n2',
+    cf431C: '4\n1',
+    cf427C: '5 2\n1 1',
+    cf467C: '18\n12',
+    cf607B: '2\n1',
     lc1: '1 2\n0 2',
     lc20: 'YES\nNO',
     lc283: '-5 3 1 0 0\n0 0',
@@ -44,11 +116,13 @@ it('validates the public samples and final batches for all 36 editions', () => {
     cf706C: '0\n3',
     cf20C: '1 2 3 4\n-1',
   }
-  expect(bank.length).toBe(36)
-  expect(new Set(bank.map((b) => b.id)).size).toBe(36)
+  expect(bank.length).toBe(108)
+  expect(new Set(bank.map((p) => p.pub.prompt)).size).toBe(108)
+  expect(new Set(bank.map((p) => p.pub.title)).size).toBe(108)
+  expect(new Set(bank.map((b) => b.id)).size).toBe(108)
   for (const source of ['LeetCode', 'Codeforces'])
     for (const level of ['Easy', 'Medium', 'Hard']) {
-      expect(editions.filter((e) => e.source === source && e.difficulty === level)).toHaveLength(6)
+      expect(editions.filter((e) => e.source === source && e.difficulty === level)).toHaveLength(18)
     }
   for (const item of editions) {
     const { pub, priv } = deal(item.key)

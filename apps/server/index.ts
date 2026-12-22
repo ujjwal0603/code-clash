@@ -299,6 +299,20 @@ app.route({
       res.header('Set-Cookie', setCookie('', 'cc', 0))
       return { ok: true }
     }
+    if (path === 'me/library' && method === 'GET') {
+      // Only reveal editions from this player's completed or ended sessions.
+      const { rows } = await pool.query(
+        `select p.public_spec->>'edition' as key,
+        bool_or(exists(select 1 from attempts a where a.match_id=m.id and a.player_id=$1
+          and a.type='final' and a.verdict='pass')) as solved
+        from seats s join matches m on m.id=s.match_id
+        join puzzles p on p.id=m.puzzle_id and p.version=m.puzzle_version
+        where s.player_id=$1 and m.kind='code' and m.finished_at>=m.starts_at and p.public_spec ? 'edition'
+        group by p.public_spec->>'edition' order by max(m.finished_at) asc`,
+        [id],
+      )
+      return rows
+    }
     if (path === 'me' && !write) {
       const slot = (
         await pool.query(

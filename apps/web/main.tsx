@@ -755,6 +755,8 @@ function App() {
               </section>
             )}
             <Practice
+              key={me?.id ?? 'visitor'}
+              player={me?.id}
               rating={points ?? 1200}
               disabled={busy || !loaded || me?.state === 'queued'}
               onSolve={(selected) => {
@@ -1139,11 +1141,12 @@ function App() {
                 times. An earlier correct submission wins even if its result arrives later.
               </p>
               <p>
-                <b>Ranked play.</b> Choose LeetCode, Codeforces or both. Each CodeClash edition
-                includes a prompt, starters and tests. Run samples and submit here. Only CodeClash
-                Elo changes. Blitz and Rapid use separate ratings. The pair’s average selects Easy
-                below 1300, Medium from 1300 to 1599 and Hard from 1600. After 15 seconds you can
-                leave the queue to race Tempo Bot without changing Elo.
+                <b>Ranked play.</b> Choose LeetCode, Codeforces or both. The draw favours questions
+                neither player has seen in ranked play and rotates topics when possible. Each
+                CodeClash edition includes a prompt, starters and tests. Run samples and submit
+                here. Only CodeClash Elo changes. Blitz and Rapid use separate ratings. The pair’s
+                average selects Easy below 1300, Medium from 1300 to 1599 and Hard from 1600. After
+                15 seconds you can leave the queue to race Tempo Bot without changing Elo.
               </p>
               <p>Type your own code. The editor blocks copy, cut, paste and drag-and-drop.</p>
               <div className="actions">

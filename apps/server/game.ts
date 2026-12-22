@@ -82,6 +82,21 @@ export async function slots(c: DB, ids: string[], expected = 'free') {
   )
   return r.rows
 }
+async function chooseHunt(c: DB, ids: string[], language: schema.Language, last?: string) {
+  return one(
+    c,
+    `with recent as (
+      select m.puzzle_id,max(m.finished_at) played from seats s join matches m on m.id=s.match_id
+      where s.player_id=any($1) and m.kind='bug' and m.state='FINISHED' group by m.puzzle_id
+    )
+    select p.id,p.version from puzzles p left join recent r on r.puzzle_id=p.id
+    where p.enabled and p.kind='bug' and coalesce(p.public_spec->>'language','python3')=$2
+    order by (p.id=$3) asc,r.played asc nulls first,random() limit 1`,
+    ids,
+    language,
+    last ?? null,
+  )
+}
 export async function make(
   c: DB,
   ids: string[],
@@ -106,14 +121,10 @@ export async function make(
       ? await chooseCode(c, ids, pace, last, {
           difficulty: bot?.difficulty,
           track,
+          ranked,
           edition: bot?.edition,
         })
-      : await one(
-          c,
-          `select id,version from puzzles where enabled and kind='bug' and coalesce(public_spec->>'language','python3')=$1 order by (id=$2) asc,random() limit 1`,
-          huntLanguage,
-          last,
-        )
+      : await chooseHunt(c, ids, huntLanguage, last)
   check(puzzle, 'No puzzles loaded', 503)
   const m = await one(
     c,
@@ -348,7 +359,11 @@ export async function snapshot(c: DB, m: Row, id: string, online: (id: string) =
 async function daily(c: DB, id: string, body: unknown) {
   const today = day(await clock(c))
   await c.query(
-    `insert into daily_puzzles select $1,id,version from puzzles where enabled and kind='bug' order by md5(id::text||$1::date::text) limit 1 on conflict do nothing`,
+    `insert into daily_puzzles
+      select $1,p.id,p.version from puzzles p
+      left join (select puzzle_id,max(day) played from daily_puzzles group by puzzle_id) d on d.puzzle_id=p.id
+      where p.enabled and p.kind='bug'
+      order by d.played asc nulls first,md5(p.id::text||$1::date::text) limit 1 on conflict do nothing`,
     [today],
   )
   const p = await one(
@@ -453,16 +468,18 @@ export async function command(
       target,
       id,
     ])
-    if (m.kind === 'code') {
-      const choice = await chooseCode(c, await players(c, target), m.pace)
-      check(choice, 'No puzzles loaded', 503)
-      await c.query('update matches set puzzle_id=$2,puzzle_version=$3,variant=$4 where id=$1', [
-        target,
-        choice.id,
-        choice.version,
-        choice.variant,
-      ])
-    }
+    const participants = await players(c, target)
+    const choice =
+      m.kind === 'code'
+        ? await chooseCode(c, participants, m.pace)
+        : await chooseHunt(c, participants, m.hunt_language)
+    check(choice, 'No puzzles loaded', 503)
+    await c.query('update matches set puzzle_id=$2,puzzle_version=$3,variant=$4 where id=$1', [
+      target,
+      choice.id,
+      choice.version,
+      choice.variant ?? null,
+    ])
     await event(c, id, 'claimed', target, digest)
   } else if (action === 'invite') {
     schema.empty.parse(body)

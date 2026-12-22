@@ -8,13 +8,13 @@ See the [Railway Free setup for guest rooms](docs/RAILWAY.md) or the [Render dep
 
 ## In-app problem editions
 
-The ranked selector offers LeetCode, Codeforces and a mixed queue. Mixed accepts either source, while specific requests only pair with that source or Mixed. The selected clock and Elo still determine compatibility. CodeClash chooses one of 36 independently written editions (six per level per source) and saves a single generated batch for both players. Players cannot pick a specific ranked question. A practice race may target a specific card via Solve here. Regular friend and random bot matches retain the original problem bank.
+The ranked selector offers LeetCode, Codeforces and a mixed queue. Mixed accepts either source, while specific requests only pair with that source or Mixed. The selected clock and Elo still determine compatibility. CodeClash chooses one of 108 independently written editions (18 per level per source) and saves a single generated batch for both players. Players cannot pick a specific ranked question. A practice race may target a specific card via Solve here. Friend matches and random bot races also include the original bank. Players can search the practice library by title, topic or ID, review tried and solved entries, and filter for unplayed tasks.
 
 The source numbers identify related algorithm problems. Prompts, standard-input formats, constraints, tiebreaks, test data and judging are local to CodeClash. No platform credentials, scraping or submissions to those sites are involved. The editor shows starter code, sample results and private verdicts in place. After the game each player can review their own last submission in the same browser tab. GeeksforGeeks guides are optional and never appear in the active duel. The separate Extra links tab retains external Codeforces recommendations. Only CodeClash Elo changes.
 
 ## Adaptive duels and practice
 
-Ranked and friendly code duels use the average Elo of both players on the selected clock. Easy is below 1300, Medium is 1300 through 1599 and Hard starts at 1600. The server prefers unseen tasks, then the least recently finished task. A generated match stores one prompt, samples and private tests in PostgreSQL so both players and the judge see a consistent problem after reconnects.
+Ranked and friendly code duels use the average Elo of both players on the selected clock. Easy is below 1300, Medium is 1300 through 1599 and Hard starts at 1600. The server first draws without replacement from questions new to both players, avoiding the previous topic where possible. When no mutually new question remains it avoids each player's last four distinct tasks when possible and draws among the least played, older choices. Ranked draws use ranked history across both clocks, so deliberate practice choices cannot force a rated draw. Unrated random games use all ended duels that reached the start. Daily Bug rotates through the full enabled hunt set. Friend Bug Hunts use each player's history for the requested language. A generated match stores one prompt, samples and private tests in PostgreSQL so both players and the judge see a consistent problem after reconnects.
 
 Play bot starts an unrated time trial at a chosen difficulty. After 15 seconds the ranked queue also offers a switch to Tempo Bot. The server checks the player slot under a lock so an existing human pairing wins a race with that switch. Tempo has a simulated finish time, no login and no rating. Submissions received before its target keep priority while the compiler returns a verdict.
 
@@ -74,6 +74,6 @@ Run pnpm commands from the root. Database suites require a disposable local Post
 
 ## Project map
 
-The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The local seed includes 20 Bug Hunts, 28 original Code Duels and 36 playable editions. Reference implementations and private tests stay on the server.
+The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The local seed includes 20 Bug Hunts, 28 original Code Duels and 108 playable editions. Reference implementations and private tests stay on the server.
 
 See [operations](docs/RUNBOOK.md), [measured results](docs/BENCHMARKS.md), [demo and resume bullet](docs/DEMO.md) and [progress](PROGRESS.md).
