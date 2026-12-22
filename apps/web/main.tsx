@@ -652,7 +652,11 @@ function App() {
               </div>
             )}
             <div className="tiles">
-              <button className="tile daily" onClick={() => (me ? action('daily') : open('daily'))}>
+              <button
+                className="tile daily"
+                disabled={!loaded || busy}
+                onClick={() => (me ? action('daily') : open('daily'))}
+              >
                 <span className="icon">
                   <Sun />
                 </span>

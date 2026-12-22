@@ -51,4 +51,13 @@ test('invite, third seat, countdown, reload, winner, rematch and daily', async (
   await b.getByText('Daily Bug', { exact: true }).click()
   await b.locator('.options button').first().click()
   await expect(b.getByText('Share result')).toBeVisible()
+  await b.route('**/api/v1/me', async (route) => {
+    const data = await route.fetch()
+    await new Promise((resolve) => setTimeout(resolve, 750))
+    await route.fulfill({ response: data })
+  })
+  await b.reload({ waitUntil: 'domcontentloaded' })
+  await b.getByText('Daily Bug', { exact: true }).click()
+  await expect(b.getByText('Share result')).toBeVisible()
+  await expect(b.locator('.options button').first()).toBeDisabled()
 })
