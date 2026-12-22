@@ -1,0 +1,391 @@
+.progressHub {
+  margin: 0 0 22px;
+  background: #fff3d8;
+  border: 2px solid #191923;
+  border-radius: 14px;
+  box-shadow: 3px 3px #191923;
+}
+.progressStrip,
+.streakIntro,
+.weekTrail,
+.awardTile,
+.ccReward,
+.newBadges,
+.newBadges span,
+.awardTile b,
+.previewBadges {
+  display: flex;
+  align-items: center;
+}
+.progressStrip {
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+}
+.streakIntro,
+.ccReward {
+  gap: 12px;
+}
+.streakIntro strong,
+.ccReward strong,
+.awardTile strong {
+  display: block;
+  font-size: 19px;
+  font-weight: 850;
+  letter-spacing: -0.45px;
+}
+.streakIntro span,
+.ccReward div > span,
+.awardTile div > span {
+  display: block;
+  color: #514950;
+  font-size: 14px;
+  line-height: 1.35;
+  margin-top: 3px;
+}
+.ccFire {
+  width: 39px;
+  height: 43px;
+  flex: none;
+  transform-origin: 50% 90%;
+}
+.progressStrip .showAwards {
+  padding: 10px 13px;
+  background: #fffdf4;
+  border: 2px solid #191923;
+  border-radius: 9px;
+  box-shadow: 2px 2px #191923;
+  color: #191923;
+  font-size: 15px;
+}
+.showAwards[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.weekTrail {
+  margin: 0;
+  padding: 0;
+  gap: 13px;
+  list-style: none;
+}
+.weekTrail li {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 27px;
+}
+.weekTrail b {
+  font-size: 11px;
+  color: #605654;
+}
+.weekTrail li span {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: #fffdf4;
+  border: 1.5px solid #83796f;
+  border-radius: 50%;
+  font:
+    700 12px "Segoe UI",
+    sans-serif;
+}
+.weekTrail li.today span {
+  outline: 2px solid #191923;
+  outline-offset: 1px;
+}
+.weekTrail li.marked span {
+  background: #7de6b5;
+  border-color: #191923;
+}
+.weekTrail li svg {
+  stroke-width: 3.5;
+}
+#my-awards {
+  border-top: 2px solid #191923;
+  padding: 16px 18px 18px;
+  background: #fffaf1;
+  border-radius: 0 0 12px 12px;
+}
+#my-awards p {
+  max-width: 800px;
+  margin: 0 0 14px;
+  color: #4b4754;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.awardGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.awardTile {
+  gap: 13px;
+  padding: 13px;
+  border: 1.5px solid #ccc8bc;
+  border-radius: 10px;
+  background: #f5f3ee;
+}
+.awardTile.won {
+  border: 2px solid #191923;
+  background: #fffdf4;
+  box-shadow: 2px 2px #191923;
+}
+.awardTile strong {
+  font-size: 17px;
+}
+.awardTile b {
+  gap: 4px;
+  font-size: 12px;
+  color: #514950;
+  margin-top: 6px;
+}
+.awardTile.won b {
+  color: #156041;
+}
+.awardTile b svg {
+  width: 14px;
+  height: 14px;
+}
+.emblem {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 58px;
+  flex: none;
+}
+.emblem .crest {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+.emblem .crestSymbol {
+  position: absolute;
+  top: 24%;
+  width: 45%;
+  height: 43%;
+  stroke-width: 2.5;
+  color: #211f2b;
+}
+.emblem:not(.earned) {
+  opacity: 0.55;
+}
+.previewBadges {
+  gap: 7px;
+}
+.previewBadges .emblem {
+  width: 40px;
+  height: 45px;
+  transform: rotate(-8deg);
+}
+.previewBadges .emblem:nth-child(2) {
+  width: 47px;
+  height: 52px;
+  transform: none;
+}
+.previewBadges .emblem:last-child {
+  transform: rotate(8deg);
+}
+.ccReward {
+  position: relative;
+  overflow: hidden;
+  flex-wrap: wrap;
+  margin: 14px 0 18px;
+  padding: 11px 16px;
+  border: 2px solid #191923;
+  border-radius: 11px;
+  background: #fff1c6;
+}
+.ccReward .ccFire {
+  width: 33px;
+  height: 38px;
+}
+.ccReward .newBadges,
+.ccReward .newBadges > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ccReward .newBadges {
+  margin-left: auto;
+}
+.ccReward .newBadges > span {
+  font-weight: 750;
+  color: #191923;
+  margin-top: 0;
+}
+.newBadges .emblem {
+  width: 35px;
+  height: 40px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progressHub .ccFire {
+    animation: ccIgnite 0.6s ease-out both;
+  }
+  .progressHub:hover .ccFire {
+    animation: ccBob 0.65s ease-in-out 2 alternate;
+  }
+  .ccReward {
+    animation: ccEntry 0.42s cubic-bezier(0.25, 1.45, 0.52, 1) both;
+  }
+  .ccReward .ccFire {
+    animation: ccIgnite 0.65s ease-out both;
+  }
+  .newBadges .emblem {
+    animation: ccMedal 0.68s 0.12s ease-out both;
+  }
+  .ccReward::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      110deg,
+      transparent 30%,
+      #fff9 48%,
+      transparent 62%
+    );
+    animation: ccGlint 1s 0.14s ease-in-out both;
+    pointer-events: none;
+  }
+  .awardTile.won .emblem {
+    animation: ccMedal 0.48s ease-out both;
+  }
+  .awardTile.won:nth-child(even) .emblem {
+    animation-delay: 0.09s;
+  }
+  .showAwards svg:last-child {
+    transition: transform 0.2s;
+  }
+  .previewBadges:hover .emblem {
+    animation: ccMedal 0.48s ease-out;
+  }
+  .weekTrail li.marked.today span {
+    animation: ccEntry 0.46s ease-out both;
+  }
+  .options button.right {
+    animation: ccEntry 0.38s ease-out;
+  }
+}
+@keyframes ccEntry {
+  0% {
+    opacity: 0.2;
+    transform: translateY(7px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ccIgnite {
+  0% {
+    transform: scale(0.4, 0.2) rotate(-20deg);
+  }
+  50% {
+    transform: scale(1.12, 1.17) rotate(8deg);
+  }
+  80% {
+    transform: scale(0.95) rotate(-3deg);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes ccBob {
+  to {
+    transform: translateY(-3px) scale(0.96, 1.07) rotate(5deg);
+  }
+}
+@keyframes ccMedal {
+  0% {
+    transform: translateY(-6px) rotate(-14deg) scale(0.6);
+  }
+  55% {
+    transform: rotate(9deg) scale(1.15);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes ccGlint {
+  from {
+    transform: translateX(-105%);
+  }
+  to {
+    transform: translateX(105%);
+  }
+}
+@media (max-width: 860px) {
+  .awardGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .weekTrail {
+    gap: 6px;
+  }
+  .progressStrip {
+    gap: 10px;
+    padding: 12px;
+  }
+  .progressStrip .showAwards {
+    font-size: 14px;
+    padding: 10px;
+    gap: 6px;
+  }
+}
+@media (max-width: 740px) {
+  .progressStrip {
+    flex-wrap: wrap;
+  }
+  .weekTrail {
+    order: 3;
+    width: 100%;
+    justify-content: space-around;
+    border-top: 1px solid #c2b89f;
+    padding-top: 12px;
+    margin-top: 4px;
+  }
+  .previewBadges {
+    display: none;
+  }
+  .ccFire {
+    width: 29px;
+    height: 33px;
+  }
+  .streakIntro {
+    gap: 8px;
+  }
+  .streakIntro strong {
+    font-size: 16px;
+  }
+  .streakIntro span {
+    font-size: 12px;
+  }
+  .showAwards svg:first-child {
+    display: none;
+  }
+  .ccReward .newBadges {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 550px) {
+  .awardGrid {
+    grid-template-columns: 1fr;
+  }
+  #my-awards {
+    padding: 14px;
+  }
+  .progressStrip .showAwards {
+    padding: 9px 7px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .showAwards svg:last-child {
+    width: 15px;
+  }
+}
+@media (max-width: 370px) {
+  .progressStrip .showAwards {
+    width: 100%;
+  }
+}

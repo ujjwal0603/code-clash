@@ -6,7 +6,15 @@ import { contests } from './contests'
 import { moreInterviews } from './more-interviews'
 import { moreContests } from './more-contests'
 import { releases } from './releases'
-const problems = { ...interview, ...contests, ...moreInterviews, ...moreContests, ...releases }
+import { arcadeSet } from './arcade-set'
+const problems = {
+  ...arcadeSet,
+  ...interview,
+  ...contests,
+  ...moreInterviews,
+  ...moreContests,
+  ...releases,
+}
 const puzzles = new Map<
   string,
   Pick<typeof releases.lc9, 'prompt' | 'starters' | 'format' | 'make'>

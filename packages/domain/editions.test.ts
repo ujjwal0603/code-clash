@@ -7,6 +7,18 @@ import { botRequest, queue, puzzle } from '../contracts'
 
 it('validates the public samples and final batches for all single problems', () => {
   const answers: Record<string, string> = {
+    lc1672: '10\n0',
+    lc1920: '1 2 0\n0',
+    lc209: '2\n0',
+    lc1314: '10 10 10 10\n9',
+    lc1235: '14\n4',
+    lc1542: '5\n1',
+    cf148A: '8\n0',
+    cf469A: 'YES\nNO',
+    cf451B: 'YES\nNO',
+    cf433B: '5 4\n2',
+    cf380C: '4 0\n2',
+    cf52C: '-1\n5',
     lc1480: '2 1 5\n0 0',
     lc9: 'YES\nNO',
     lc344: 'tibro\na',
@@ -242,7 +254,7 @@ it('validates the public samples and final batches for all single problems', () 
   expect(new Set(bank.map((b) => b.id)).size).toBe(allCards.length)
   for (const source of ['LeetCode', 'Codeforces'])
     for (const level of ['Easy', 'Medium', 'Hard']) {
-      expect(editions.filter((e) => e.source === source && e.difficulty === level)).toHaveLength(38)
+      expect(editions.filter((e) => e.source === source && e.difficulty === level)).toHaveLength(40)
     }
   for (const item of editions) {
     const { pub, priv } = deal(item.key)
@@ -313,8 +325,8 @@ it('keeps the card picker out of the ranked queue', () => {
 })
 
 it('opens two daily cards and checks every generated two-part challenge', () => {
-  expect(editions).toHaveLength(228)
-  expect(allCards.filter((x) => !x.release)).toHaveLength(144)
+  expect(editions).toHaveLength(240)
+  expect(allCards.filter((x) => !x.release)).toHaveLength(156)
   for (let d = 1; d <= lastPairDay; d++) {
     const items = allCards.filter((x) => x.release === d)
     expect(items.map((p) => p.source).sort()).toEqual(['Codeforces', 'LeetCode'])

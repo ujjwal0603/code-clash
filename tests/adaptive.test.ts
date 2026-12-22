@@ -16,7 +16,7 @@ async function checkRotations(db: import('pg').Pool, ids: string[]) {
       await client.query('update players set rating=$1 where id=any($2)', [rating, ids])
       for (const track of ['LeetCode', 'Codeforces', 'Mixed'] as const) {
         await client.query('savepoint series')
-        const size = track === 'Mixed' ? 48 : 24
+        const size = track === 'Mixed' ? 52 : 26
         const recent: string[] = []
         for (let round = 0; round < 2; round++) {
           const seen = new Set<string>()
@@ -175,15 +175,34 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
       b = await guest('Bin')
     const puzzle = await a.call('daily')
     expect((await b.call('daily')).puzzle).toEqual(puzzle.puzzle)
-    const answer = { day: puzzle.day, patchId: puzzle.puzzle.options[0].id }
+    expect(await a.call('me/progress')).toMatchObject({ current: 0, earned: [] })
+    const {
+      rows: [solution],
+    } = await db.query(
+      `select p.private_spec->>'correctId' as patch from daily_puzzles d
+      join puzzles p on d.puzzle_id=p.id and d.version=p.version where d.day=$1`,
+      [puzzle.day],
+    )
+    const answer = { day: puzzle.day, patchId: solution.patch }
     await a.call('daily/answers', answer)
     await expect(a.call('daily/answers', answer)).rejects.toMatchObject({ status: 409 })
     expect((await a.call('daily')).answer.patch_id).toBe(answer.patchId)
     expect((await b.call('daily')).answer).toBeUndefined()
+    expect(await a.call('me/progress')).toMatchObject({
+      current: 1,
+      earned: ['spark'],
+      totals: { bugs: 1, daily: 1, solves: 1 },
+    })
+    expect(await b.call('me/progress')).toMatchObject({ current: 0, earned: [] })
+    await b.call('daily/answers', {
+      day: puzzle.day,
+      patchId: puzzle.puzzle.options.find((x: { id: string }) => x.id !== solution.patch).id,
+    })
+    expect(await b.call('me/progress')).toMatchObject({ current: 0, earned: [] })
     const firstDay = await a.call('library')
     expect(firstDay).toMatchObject({
-      singles: 144,
-      added: 36,
+      singles: 156,
+      added: 48,
       remixes: 0,
       elapsed: 0,
       picks: ['lc1480', 'cf791A'],
@@ -233,6 +252,12 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     for (let n = 0; n < 55 && (await a.call(path)).state !== 'FINISHED'; n++) await wait(200)
     expect((await a.call(path)).winnerId).toBe(a.id)
     expect((await a.call('me')).blitz_rating).toBe(1700)
+    expect(await a.call('me/progress')).toMatchObject({
+      current: 1,
+      earned: ['spark'],
+      totals: { solves: 2, bugs: 1, daily: 1, code: 1, languages: 1 },
+    })
+    expect((await b.call('me/progress')).totals.solves).toBe(0)
     expect(await a.call('me/library')).toEqual([{ key: active.puzzle.edition, solved: true }])
     expect(await b.call('me/library')).toEqual([])
     const second = await a.call('rooms/bot', { pace: 'rapid' })
@@ -285,7 +310,7 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
         [elapsed],
       )
       const page = await a.call('library')
-      expect(page.singles).toBe(Math.min(228, 144 + 2 * elapsed))
+      expect(page.singles).toBe(Math.min(240, 156 + 2 * elapsed))
       expect(page.remixes).toBe(2 * Math.max(0, Math.min(elapsed, 407) - 42))
       expect(page.added).toBe(elapsed === 408 ? 0 : 2)
       expect(page.picks).toHaveLength(2)

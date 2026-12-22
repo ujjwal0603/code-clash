@@ -34,6 +34,7 @@ import {
 } from '../../packages/contracts'
 import { sources, type Track, type Edition } from '../../packages/contracts/catalog'
 import Art from './Art'
+import { ProgressHub, ProgressResult, useProgress } from './Progress'
 import { Practice } from './Practice'
 const SignIn = React.lazy(() => import('./SignIn'))
 import './style.css'
@@ -405,6 +406,13 @@ function App() {
       />
     </label>
   )
+  const progressEvent =
+    screen === 'daily' && daily?.answer
+      ? 'daily/' + daily.day
+      : screen === 'room' && match?.state === 'FINISHED'
+        ? 'duel/' + match.id
+        : ''
+  const progress = useProgress(me?.id, progressEvent)
   const mine = match?.seats.find((s) => s.id === me?.id)
   // A finished match can arrive before the account refresh, especially on the winning tab.
   const badgePoints =
@@ -595,6 +603,7 @@ function App() {
                 )}
               </div>
             )}
+            <ProgressHub state={progress} player={me?.id} key={me?.id ?? 'preview'} />
             <section className="hero">
               <div className="heroCopy">
                 <div className="tags">
@@ -793,7 +802,9 @@ function App() {
         {screen === 'daily' && daily && (
           <article>
             <div className="row">
-              <small>DAILY BUG / {daily.day} IST</small>
+              <small>
+                DAILY BUG / {daily.day} IST · {languageNames[daily.puzzle.language ?? 'python3']}
+              </small>
               <button onClick={() => show('home')}>Back</button>
             </div>
             <Problem
@@ -810,6 +821,7 @@ function App() {
             {daily.answer && (
               <>
                 <h2>{daily.answer.correct ? 'Solved!' : 'Missed it'}</h2>
+                {daily.answer.correct && <ProgressResult state={progress} />}
                 <p>{daily.explanation}</p>
                 <button
                   className="paper"
@@ -993,6 +1005,10 @@ function App() {
                     </button>
                   )}
                 </div>
+                {phase === 'FINISHED' &&
+                  match.attempts.some((a) => a.type !== 'sample' && a.verdict === 'pass') && (
+                    <ProgressResult state={progress} />
+                  )}
                 {mine?.delta != null && (
                   <div className="ratingResult">
                     <strong>
@@ -1278,7 +1294,7 @@ function Problem({
             <b>{'ABCD'[i]}</b>
             <code>{o.text}</code>
             {o.id === correct && <Check />}
-            {chosen === o.id && ' · You'}
+            {chosen === o.id && <span style={{ whiteSpace: 'nowrap' }}>You</span>}
           </button>
         ))}
       </div>

@@ -8,19 +8,25 @@ See the [Railway Free setup for guest rooms](docs/RAILWAY.md) or the [Render dep
 
 ## In-app problem editions
 
-The ranked selector offers LeetCode, Codeforces and a mixed queue. Mixed accepts either source, while specific requests only pair with that source or Mixed. The selected clock and Elo still determine compatibility. CodeClash chooses from 144 independently written editions at launch (24 per level per source) and subsequent daily additions and saves a single generated batch for both players. Players cannot pick a specific ranked question. A practice race may target a specific card via Solve here. Friend matches and random bot races also include the original bank. Players can search the practice library by title, topic or ID, review tried and solved entries, and filter for unplayed tasks.
+The ranked selector offers LeetCode, Codeforces and a mixed queue. Mixed accepts either source, while specific requests only pair with that source or Mixed. The selected clock and Elo still determine compatibility. CodeClash chooses from 156 independently written editions at launch (26 per level per source) and subsequent daily additions and saves a single generated batch for both players. Players cannot pick a specific ranked question. A practice race may target a specific card via Solve here. Friend matches and random bot races also include the original bank. Players can search the practice library by title, topic or ID, review tried and solved entries, and filter for unplayed tasks.
 
 The source numbers identify related algorithm problems. Prompts, standard-input formats, constraints, tiebreaks, test data and judging are local to CodeClash. No platform credentials, scraping or submissions to those sites are involved. The editor shows starter code, sample results and private verdicts in place. After the game each player can review their own last submission in the same browser tab. GeeksforGeeks guides are optional and never appear in the active duel. The separate Extra links tab retains external Codeforces recommendations. Only CodeClash Elo changes.
 
 ## Adaptive duels and practice
 
+### Streaks and badges
+
+GET /api/v1/me/progress reads only the authenticated player's results. Each India calendar day with a correct Daily Bug answer or an accepted patch or final in a finished match counts once. The submission receipt time determines the day for matches. Unrated practice can earn progress. Sample runs, abandoned matches and void games do not count. A streak through yesterday remains active until the end of today. The all-time best and badges are reconstructed from history, including results from before this update.
+
+The arcade shows recent activity and nine badge goals. C++ / Java / Python variety counts accepted final programs. The two distinct-problem badges use puzzle IDs, so repeated matches on the same question do not advance those counters. Reduced-motion preferences disable reward animations. Guest access depends on the current session.
+
 ### Daily coding releases
 
 Migration 006 records the installation date once. PostgreSQL uses the calendar date in Asia/Kolkata to unlock cards automatically at midnight. The release index survives restarts and includes every missed day after downtime. Both the selector and the practice picker observe it. GET /api/v1/library returns the active counts, today's two featured keys, time until the next reset and the last successful external sync. Practice reloads the calendar on rollover.
 
-* Day 0 opens 144 single problems, including 36 new ones. Days 1 through 42 each add one LeetCode edition and one Codeforces edition. After 42 days there are 228 single problems.
+* Day 0 opens 156 single problems, including 48 release-day additions. Days 1 through 42 each add one LeetCode edition and one Codeforces edition. After 42 days there are 240 single problems.
 * Days 43 through 407 each add two CodeClash remixes. These combine earlier tasks into a single program, with eight shuffled cases for each part and generated parsers for all three languages. Source attribution identifies the components. At the end, two existing problems rotate into the featured slots daily.
-* The separate Daily Bug has one attempt per player each India calendar day. It rotates through 36 debugging questions across Java, C++ and Python.
+* The separate Daily Bug has one attempt per player each India calendar day. It rotates through 72 debugging questions across Java, C++ and Python.
 * In production the server refreshes public links using the [Codeforces API](https://codeforces.com/apiHelp/methods#problemset.problems). Saved recommendations persist on failure and refresh at most once successfully per India calendar day, with a six-hour backoff. Set OFFLINE_LINKS=1 to disable external fetches. The feed only supplies metadata. It cannot add executable tests. The library uses local judges and does not crawl [LeetCode](https://leetcode.com/terms/).
 * Maintain stable keys and release offsets when extending the bank. Add the judge in content/private/releases.ts, public metadata in packages/contracts/catalog.ts and independently checked samples in packages/domain/editions.test.ts. The generated release pairs have fixed source lists to prevent accidental history changes.
 
@@ -84,6 +90,6 @@ Run pnpm commands from the root. Database suites require a disposable local Post
 
 ## Project map
 
-The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The local seed includes 36 Bug Hunts, 28 original Code Duels, 228 standalone editions and 730 scheduled two-part remixes. The active library starts with 144 editions. Reference implementations and private tests stay on the server.
+The React client is in apps/web. Fastify and Socket.IO share apps/server. apps/worker handles remote evaluation. packages/domain holds deterministic rules, packages/contracts defines public payloads and packages/db owns PostgreSQL setup. The local seed includes 72 Bug Hunts, 28 original Code Duels, 240 standalone editions and 730 scheduled two-part remixes. The active library starts with 156 editions. Reference implementations and private tests stay on the server.
 
 See [operations](docs/RUNBOOK.md), [measured results](docs/BENCHMARKS.md), [demo and resume bullet](docs/DEMO.md) and [progress](PROGRESS.md).

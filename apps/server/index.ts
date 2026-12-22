@@ -1,4 +1,5 @@
 import Fastify from 'fastify'
+import { progress } from './progress'
 import { practice, calendar, syncLinks } from './practice'
 import { Server } from 'socket.io'
 import { resolve } from 'node:path'
@@ -300,6 +301,7 @@ app.route({
       res.header('Set-Cookie', setCookie('', 'cc', 0))
       return { ok: true }
     }
+    if (path === 'me/progress' && method === 'GET') return progress(id)
     if (path === 'me/library' && method === 'GET') {
       // Only reveal editions from this player's completed or ended sessions.
       const { rows } = await pool.query(
