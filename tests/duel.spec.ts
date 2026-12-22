@@ -38,4 +38,24 @@ test('test-only ranked pairing, draft recovery and asynchronous sample feedback'
   await expect(b.getByText('final · wrong')).toHaveCount(0)
   await b.getByRole('button', { name: /^Submit/ }).click()
   await expect(b.getByText('final · wrong')).toBeVisible()
+  // Reproduce a final snapshot arriving while the profile response still has 1200.
+  // Isolated to this local UI test. Integration tests verify the actual settlement.
+  for (const p of [a, b]) {
+    await p.route('**/api/v1/matches/*', async (route) => {
+      const response = await route.fetch()
+      const match = await response.json()
+      match.state = 'FINISHED'
+      for (const seat of match.seats) {
+        const won = seat.nickname === 'PilotA'
+        if (won) match.winnerId = seat.id
+        seat.delta = won ? 12 : -12
+        seat.rating = 1200 + seat.delta
+      }
+      await route.fulfill({ response, json: match })
+    })
+    await p.reload()
+    const result = p === a ? '1212' : '1188'
+    await expect(p.locator('.ratingResult')).toContainText(result + ' Elo')
+    await expect(p.locator('header .badge')).toContainText(result)
+  }
 })

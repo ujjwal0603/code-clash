@@ -406,6 +406,9 @@ function App() {
     </label>
   )
   const mine = match?.seats.find((s) => s.id === me?.id)
+  // A finished match can arrive before the account refresh, especially on the winning tab.
+  const badgePoints =
+    match?.ranked && match.pace === pace && mine?.delta != null ? mine.rating : points
   const wait = me?.queuedAt ? Math.max(0, Math.floor((now - Date.parse(me.queuedAt)) / 1000)) : 0
   const listPage = async (which: string, n = 0) => {
     rows(
@@ -461,7 +464,7 @@ function App() {
                 </button>
                 <b className="badge">
                   {me.nickname}
-                  {me.verified ? ' · ' + points : ''}
+                  {me.verified ? ' · ' + badgePoints : ''}
                 </b>
                 {!current.current && (
                   <button
