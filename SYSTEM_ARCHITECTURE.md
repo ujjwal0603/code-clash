@@ -78,19 +78,20 @@ Author at least 12 original Bug Hunt puzzles and 6 original Code Duel problems o
 | --- | --- |
 | First correct patch received | Immediate Bug Hunt win. Reveal answers only after settlement. |
 | One incorrect patch | Lock that player's choice. Opponent can still win. Hide correctness from opponent until settlement. |
-| Both incorrect, or neither correct at expiry | Draw. |
+| Both incorrect, or neither correct at expiry | Draw unless a departure decides the result. |
 | Code Duel has a passing submission | Earliest passing final submission in server receipt order wins once every earlier final is resolved. Sample runs never count. |
-| No passing final after deadline and all verdicts resolved | Draw, including when no one submitted. |
+| No passing final after deadline and all verdicts resolved | Draw unless a departure decides the result. |
 | A qualifying final verdict cannot be determined because of infrastructure failure | Void if it could change the outcome. No Elo. Discard irrelevant later failures after a proven earlier win. |
-| A player disconnects after start | Clock keeps running. Preserve seats and drafts. Allow authenticated resume. Never decide a winner from a socket closing. |
+| A player confirms a forfeit during active multiplayer play | The opponent wins immediately. The normal Elo transaction runs only in ranked games. |
+| A player disconnects after start | Store a 30-second reconnect deadline for their seat. Keep the clock running. Any authenticated connection for that player can resume before the deadline. An expired absence gives the connected rival the win. If both expire, void the duel. A pending grace period can delay a draw without extending the submission window. |
 
 Use a single state machine for private and ranked matches. In UTC, persist deadlines as timestamptz. Use the database clock after acquiring the lock. A command is timely when `starts_at <= received_at < ends_at`. Use milliseconds for display and a strictly increasing match-local sequence to order submissions, including identical timestamps. Network travel before receipt can affect a race. Do not use client timestamps or runtime as a tie-breaker.
 
 ```text
 WAITING -> COUNTDOWN -> ACTIVE -> SETTLING -> FINISHED
 WAITING or COUNTDOWN -> CANCELLED       no-show or cancelled before start
-ACTIVE -> FINISHED                       decisive Bug Hunt or proven Code Duel win
-ACTIVE or SETTLING -> VOID               unresolved material infrastructure failure
+ACTIVE -> FINISHED                       correct answer, forfeit or expired absence
+ACTIVE or SETTLING -> VOID               unresolved judge failure or both players absent
 ```
 
 For HTTP guest creation and invite redemption, use the same session across the subsequent socket connection. A private room expires after 10 minutes without both ready. A ranked pairing has a 30-second ready window. Cancel on no-show, release both slots and offer the ready player a queue retry. Countdown starts only after both are ready. A disconnected ready player can resume. A transition function advances elapsed deadlines on every command or snapshot and a background sweep handles idle matches. Timers are wakeups, never the only record of time.
@@ -120,11 +121,11 @@ For HTTP guest creation and invite redemption, use the same session across the s
 
 ## 4. Matchmaking and rating
 
-Keep one ranked Python queue. Require GitHub sign-in and a healthy configured judge. Give each player an exclusive slot across ranked queue, pending room and active match. A player may play solo while waiting. During a solo attempt, surface incoming match readiness without discarding progress. Use one matcher on the app initially.
+Match players by clock and compatible problem sources. Ranked play requires a verified account and a healthy judge. Players can submit C++, Java or Python 3. Give each player an exclusive slot across ranked queue, pending room and active match. A player may play solo while waiting. During a solo attempt, surface incoming match readiness without discarding progress. Use one matcher on the app initially.
 
 - Start with an Elo gap of 100. Increase by 50 every 10 seconds, capped at 400. Both players' windows must allow the pairing. Prefer the longest waiting eligible player, then smallest gap and earliest enqueue time. Avoid immediate repeat opponents when another eligible pairing exists.
 - Run bounded matching passes every second with fresh queue heartbeats. Drop entries after 45 seconds without a heartbeat. Recheck eligibility and both player slots inside a short transaction. Lock slots in ascending player ID order and atomically move both to the same match. Resolve queue cancellation races under the same locks.
-- At 30 seconds offer the daily puzzle without losing the queue place. At 90 seconds offer to cancel and create a friend room. No synthetic opponent presented as a person.
+- At 30 seconds offer the daily puzzle without losing the queue place. At 60 seconds offer an optional unrated race with Tempo Bot. Lock the player slot and verify wait time, pace and heartbeat before switching. Carry the queued problem source and use the player's rating for that clock to choose the bot level, difficulty and time target. At 90 seconds offer to cancel and create a friend room.
 - Start ratings at 1200. For A, compute `EA = 1 / (1 + 10 ** ((RB - RA) / 400))` and `delta = round(24 * (SA - EA))` where SA is 1, 0.5 or 0. Update A by delta and B by minus delta using the same pre-match ratings. Two 1200 players become 1212 and 1188 after a decisive game.
 - Apply Elo only for FINISHED ranked games. Record a unique ledger row for each player and match, with both updates under the match lock in a single transaction. At equal ratings, a draw gives zero change. Sort global rankings by rating descending, completed ranked games descending and stable ID. Show provisional status until five ranked finishes. Exclude unplayed accounts.
 - The daily puzzle uses the Asia/Kolkata calendar and a persisted date-to-version mapping. Enforce uniqueness for attempts. Do not reveal the solution in previews, links or result cards.
@@ -164,7 +165,8 @@ Use same-origin JSON under /api/v1. Validate payloads, reject unsupported fields
 | POST /rooms, POST /rooms/join, POST /rooms/{id}/invite | Create private match, redeem token, rotate host invite. |
 | POST /queue, DELETE /queue, GET /queue | Enqueue, cancel and recover current status. |
 | GET /matches/{id} | Participant-specific snapshot with server time and version. |
-| POST /matches/{id}/ready, /matches/{id}/cancel, /matches/{id}/rematch | Signal intent. Enforce phase and membership. |
+| POST /matches/{id}/ready, /matches/{id}/cancel, /matches/{id}/rematch | Cancel before play or end active bot practice. Enforce phase and membership. |
+| POST /matches/{id}/forfeit | Concede an active multiplayer duel. The server derives the winner from the other seat and records the reason. |
 | POST /matches/{id}/answers | Accept a patch ID for Bug Hunt. |
 | POST /matches/{id}/runs, /matches/{id}/submissions | Accept source and a supported language enum. Return 202 with attempt ID and receipt sequence. |
 | GET /attempts/{id} | Own sanitized verdict, with bounded sample feedback only. |

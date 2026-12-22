@@ -116,11 +116,30 @@ io.use(async (socket, next) => {
     next(Error('Unauthorized'))
   }
 })
+// Use all authenticated sockets for a player. Closing one of several tabs or
+// reconnecting during a refresh must not surrender the other tab's game.
+async function refreshPresence(id: string, disconnected: boolean) {
+  const mid = await tx(async (c) => {
+    const slot = await one(c, 'select match_id from player_slots where player_id=$1', id)
+    if (!slot?.match_id) return
+    const m = await lock(c, slot.match_id)
+    if (!m || m.finished_at || m.bot_ms) return
+    await advance(c, m, await clock(c), online, disconnected)
+    return m.id
+  })
+  if (mid) await notify(mid)
+}
 io.on('connection', (socket) => {
-  wake()
-  socket.on('disconnect', wake)
   const { id, k } = socket.data
   socket.join(['p' + id, 's' + k])
+  const refresh = () => {
+    wake()
+    void refreshPresence(id, !socket.connected).catch(() =>
+      console.warn('Presence update deferred'),
+    )
+  }
+  refresh()
+  socket.on('disconnect', refresh)
   socket.use(async (_, next) => {
     try {
       limit('messages' + k, 180)
@@ -158,14 +177,6 @@ io.on('connection', (socket) => {
   socket.on('match.unsubscribe', (mid) => {
     if (s.uuid.safeParse(mid).success) socket.leave('m' + mid)
   })
-  socket.on(
-    'disconnect',
-    () =>
-      void pool
-        .query('select match_id from player_slots where player_id=$1', [id])
-        .then((r) => r.rows[0]?.match_id && notify(r.rows[0].match_id))
-        .catch(() => {}),
-  )
 })
 app.addHook('onRequest', async (req, res) => {
   res
@@ -319,7 +330,7 @@ app.route({
     if (path === 'me' && !write) {
       const slot = (
         await pool.query(
-          'select state,pace,track,match_id "matchId",queued_at "queuedAt" from player_slots where player_id=$1',
+          'select state,pace,track,match_id "matchId",queued_at "queuedAt",clock_timestamp() "serverNow" from player_slots where player_id=$1',
           [id],
         )
       ).rows[0]
@@ -332,7 +343,7 @@ app.route({
       return { ...player, ...slot, ...stats }
     }
     const game = write
-      ? /^(rooms(\/bot|\/join|\/[^/]+\/invite)?|matches\/[^/]+\/(ready|cancel|answers|rematch|runs|submissions)|daily\/answers)$/.test(
+      ? /^(rooms(\/bot|\/join|\/[^/]+\/invite)?|matches\/[^/]+\/(ready|cancel|forfeit|answers|rematch|runs|submissions)|daily\/answers)$/.test(
           path,
         )
       : /^(matches\/[^/]+|daily)$/.test(path)
@@ -422,12 +433,20 @@ async function sweep() {
     )
       pump()
     const due = await pool.query(
-      `select id,kind from matches where finished_at is null and (dirty or case state when 'WAITING' then ready_deadline when 'COUNTDOWN' then starts_at when 'ACTIVE' then coalesce(starts_at+bot_ms*interval '1 millisecond',ends_at) else settle_until end<=clock_timestamp() or exists(select 1 from attempts a where match_id=matches.id and verdict='pending' and received_at<now()-interval '25 seconds')) limit 100`,
+      `select id,kind from matches where finished_at is null and (
+        dirty or case state
+          when 'WAITING' then ready_deadline
+          when 'COUNTDOWN' then starts_at
+          when 'ACTIVE' then coalesce(starts_at+bot_ms*interval '1 millisecond',ends_at)
+          else settle_until end <= clock_timestamp()
+        or (state='ACTIVE' and clock_timestamp() >= (select max(reconnect_by) from seats where match_id=matches.id))
+        or exists(select 1 from attempts a where match_id=matches.id and verdict='pending' and received_at<now()-interval '25 seconds')
+      ) limit 100`,
     )
     for (const { id, kind } of due.rows) {
       await tx(async (c) => {
         const m = await lock(c, id)
-        await advance(c, m, await clock(c))
+        await advance(c, m, await clock(c), online)
       })
       await notify(id)
       if (kind === 'code') await notifyAttempts(id)

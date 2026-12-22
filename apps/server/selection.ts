@@ -128,11 +128,16 @@ export async function chooseCode(
             topic: row.topic,
           },
         }
-  return { id: row.id, version: row.version, variant }
+  return { id: row.id, version: row.version, variant, rating: Number(rating) }
 }
-export function targetMs(pace: Pace, level: Difficulty) {
+// The bot is a timed practice rival. Its displayed strength is specific to this
+// duel, never a change to the shared bot account or the human leaderboard.
+export function targetMs(pace: Pace, level: Difficulty, rating?: number) {
   const seconds = pace === 'blitz' ? 180 : 600
-  const percent = { Easy: 81, Medium: 68, Hard: 55 }[level] + randomInt(12)
-  return Math.round((seconds * percent) / 100) * 1000
+  const base = { Easy: 81, Medium: 68, Hard: 55 }[level]
+  const middle = { Easy: 1150, Medium: 1450, Hard: 1750 }[level]
+  const adjustment =
+    rating == null ? randomInt(12) : 5 - Math.max(-9, Math.min(9, (rating - middle) / 25))
+  return Math.round((seconds * (base + adjustment)) / 100) * 1000
 }
 export const botId = '00000000-0000-4000-8000-000000000004'

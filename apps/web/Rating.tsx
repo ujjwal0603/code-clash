@@ -37,7 +37,9 @@ export function Rating({
         <span>{games < 5 ? games + ' / 5 placements' : 'Rated'}</span>
       </div>
       <h2>Try a matchup</h2>
-      <p>This example shows how an opponent’s rating affects your score. It doesn’t record a game.</p>
+      <p>
+        This example shows how an opponent’s rating affects your score. It doesn’t record a game.
+      </p>
       <label>
         Opponent · {rival} Elo
         <input
@@ -82,18 +84,21 @@ export function Rating({
         <b>{Math.abs(rival - rating) <= range ? 'In range' : 'Outside range'}</b>
       </div>
       <p>
-        Both players must be in range. We check the longest wait first and prefer a new opponent with a
-        close rating.
+        Both players must be in range. We check the longest wait first and prefer a new opponent
+        with a close rating.
       </p>
       <p>
         Blitz and Rapid start at 1200 Elo each. Beat an equal opponent for +12. Only finished ranked
-        Code Duels count. Your first five results are provisional. Friend matches and Daily Bug never
-        change Elo.
+        Code Duels count. Your first five results are provisional. Friend matches and Daily Bug
+        never change Elo. Cancel before the clock starts for no rating change. Once play starts, a
+        forfeit or an expired reconnect window counts as a loss if your opponent stays. After one
+        minute in the queue you can practise against a bot at your rating without risking Elo.
       </p>
       <details>
         <summary>Rating tiers</summary>
         <p>
-          Rookie below 1100 · Scout 1100–1299 · Specialist 1300–1499 · Expert 1500–1699 · Master 1700+
+          Rookie below 1100 · Scout 1100–1299 · Specialist 1300–1499 · Expert 1500–1699 · Master
+          1700+
         </p>
       </details>
     </div>

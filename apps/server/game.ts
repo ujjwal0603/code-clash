@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto'
 import { type DB, one, clock, env } from '../../packages/db'
-import { settle, hunt, elo, timely, day } from '../../packages/domain/rules'
+import { presence, settle, hunt, elo, timely, day } from '../../packages/domain/rules'
 import * as schema from '../../packages/contracts'
 import { botId, chooseCode, targetMs } from './selection'
 import { compilerName } from '../worker/wandbox'
@@ -110,7 +110,14 @@ export async function make(
   const held = await slots(c, ids, ranked || bot?.fromQueue ? 'queued' : 'free')
   if (bot) {
     check(!ranked && kind === 'code' && ids.length === 1)
-    if (bot.fromQueue) check(held[0].pace === pace, 'Queue changed')
+    if (bot.fromQueue) {
+      const now = await clock(c)
+      check(held[0].pace === pace && now - +held[0].heartbeat_at < 45_000, 'Queue changed')
+      check(
+        now - +held[0].queued_at >= schema.queueBotSeconds * 1000,
+        'Keep searching for one minute before switching to practice',
+      )
+    }
   }
   if (kind === 'code') check(await available(c), 'Judge unavailable or quota full', 503)
   // Use the locked slots for both ranked matching and a switch to a timed rival.
@@ -127,9 +134,10 @@ export async function make(
       : await chooseHunt(c, ids, huntLanguage, last)
   if (bot?.edition) check(puzzle, 'This problem is not available yet', 404)
   check(puzzle, 'No puzzles loaded', 503)
+  const botRating = bot?.fromQueue ? puzzle.rating : null
   const m = await one(
     c,
-    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language,pace,variant,bot_ms) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6,$7,$8,$9) returning *`,
+    `insert into matches(kind,ranked,puzzle_id,puzzle_version,ready_deadline,hunt_language,pace,variant,bot_ms,bot_rating) values($1,$2,$3,$4,clock_timestamp()+$5::interval,$6,$7,$8,$9,$10) returning *`,
     kind,
     ranked,
     puzzle.id,
@@ -138,7 +146,8 @@ export async function make(
     huntLanguage,
     pace,
     puzzle.variant ?? null,
-    bot ? targetMs(pace, puzzle.variant.pub.difficulty) : null,
+    bot ? targetMs(pace, puzzle.variant.pub.difficulty, botRating ?? undefined) : null,
+    botRating,
   )
   if (bot)
     await c.query('insert into seats(match_id,player_id,seat_no,ready) values($1,$2,2,true)', [
@@ -177,8 +186,15 @@ const players = async (c: DB, mid: string) =>
   (
     await c.query('select player_id from seats where match_id=$1 order by player_id', [mid])
   ).rows.map((x) => String(x.player_id))
-export async function finish(c: DB, m: Row, state: string, winner?: string) {
+export async function finish(
+  c: DB,
+  m: Row,
+  state: string,
+  winner?: string,
+  cause?: 'forfeit' | 'disconnect' | 'abandoned',
+) {
   if (m.finished_at) return
+  const reason = cause ?? (winner ? 'correct' : state === 'FINISHED' ? 'draw' : state)
   if (m.kind === 'bug') {
     // A bug match has no remote jobs, reservations or rating effects. Release both seats in the same write.
     const row = await one(
@@ -190,7 +206,7 @@ export async function finish(c: DB, m: Row, state: string, winner?: string) {
       m.id,
       state,
       winner,
-      winner ? 'correct' : state === 'FINISHED' ? 'draw' : state,
+      reason,
     )
     Object.assign(m, row)
     return
@@ -249,19 +265,24 @@ export async function finish(c: DB, m: Row, state: string, winner?: string) {
       m.id,
       state,
       winner,
-      winner ? 'correct' : state === 'FINISHED' ? 'draw' : state,
+      reason,
     ),
   )
   await event(c, ids[0], 'terminal', m.id, m.kind, state)
 }
-export async function advance(c: DB, m: Row, now: number) {
+export async function advance(
+  c: DB,
+  m: Row,
+  now: number,
+  online: (id: string) => boolean,
+  disconnected = false,
+) {
   if (m.finished_at) return
   if (m.state === 'WAITING') {
     if (now >= +m.ready_deadline) await finish(c, m, 'CANCELLED')
     return
   }
   if (now < +m.starts_at) return
-  if (m.kind === 'bug' && m.state === 'ACTIVE' && now < +m.ends_at && !m.dirty) return
   if (m.kind === 'code')
     await c.query(
       `update attempts set verdict='error' where match_id=$1 and verdict='pending' and received_at<=clock_timestamp()-interval '25 seconds'`,
@@ -275,12 +296,39 @@ export async function advance(c: DB, m: Row, now: number) {
   // A timed bot finishes after any human submissions received before its target.
   if (m.bot_ms && now >= +m.starts_at + m.bot_ms)
     rows.push({ type: 'final', player_id: botId, verdict: 'pass' })
-  const result =
+  let result =
     m.kind === 'bug'
       ? hunt(rows, now, +m.ends_at)
       : settle(rows, now, +m.ends_at, +m.settle_until || undefined)
+  // Accepted answers and pending judge decisions take precedence. A disconnect
+  // in the final seconds can delay a draw, but never enables a late answer.
+  const timedDraw = result.state === 'FINISHED' && !result.winner && now >= +m.ends_at
+  if (!m.bot_ms && (result.state === 'ACTIVE' || timedDraw)) {
+    const { rows: seats } = await c.query(
+      'select player_id, reconnect_by from seats where match_id=$1 order by seat_no',
+      [m.id],
+    )
+    const state = seats.map((s) => ({
+      id: s.player_id,
+      online: online(s.player_id),
+      deadline: s.reconnect_by?.getTime() ?? null,
+    }))
+    const next = presence(state, now, +m.ends_at, disconnected)
+    if (next.winner) return finish(c, m, 'FINISHED', next.winner, 'disconnect')
+    if (next.abandoned) return finish(c, m, 'VOID', undefined, 'abandoned')
+    for (const [i, deadline] of next.deadlines.entries()) {
+      if (deadline === state[i].deadline) continue
+      await c.query('update seats set reconnect_by=$3 where match_id=$1 and player_id=$2', [
+        m.id,
+        state[i].id,
+        deadline == null ? null : new Date(deadline),
+      ])
+      m.dirty = true
+    }
+    if (timedDraw && next.until > now) result = { state: 'SETTLING', until: next.until }
+  }
   if (['FINISHED', 'VOID'].includes(result.state)) return finish(c, m, result.state, result.winner)
-  if (m.state !== result.state || m.dirty)
+  if (m.state !== result.state || m.dirty || +m.settle_until !== (result.until ?? 0))
     Object.assign(
       m,
       await one(
@@ -295,7 +343,7 @@ export async function advance(c: DB, m: Row, now: number) {
 export async function snapshot(c: DB, m: Row, id: string, online: (id: string) => boolean) {
   const seats = (
     await c.query(
-      `select p.id,p.nickname,coalesce(r.after,case when (select pace from matches where id=$1)='blitz' then p.blitz_rating else p.rating end) rating,s.ready,s.rematch_vote voted,s.seat_no seat,r.delta,
+      `select p.id,p.nickname,coalesce(r.after,case when (select pace from matches where id=$1)='blitz' then p.blitz_rating else p.rating end) rating,s.ready,s.rematch_vote voted,s.seat_no seat,s.reconnect_by,r.delta,
  exists(select 1 from attempts a where a.match_id=s.match_id and a.player_id=s.player_id and type!='sample') submitted
  from seats s join players p on p.id=s.player_id left join rating_events r using(match_id,player_id) where s.match_id=$1 order by seat_no`,
       [m.id],
@@ -320,12 +368,14 @@ export async function snapshot(c: DB, m: Row, id: string, online: (id: string) =
   ).rows
   return schema.snapshot.parse({
     botMs: m.bot_ms,
+    botRating: m.bot_rating,
+    reason: m.reason,
     huntLanguage: m.hunt_language,
     pace: m.pace,
     elapsedMs:
       done && m.winner_id === botId
         ? m.bot_ms
-        : done && m.winner_id
+        : done && m.winner_id && m.reason === 'correct'
           ? Number(
               (
                 await one(
@@ -353,7 +403,12 @@ export async function snapshot(c: DB, m: Row, id: string, online: (id: string) =
     puzzle: p ? (m.variant?.pub ?? p.public_spec) : undefined,
     correctId: p?.correct ?? undefined,
     explanation: done ? (m.variant?.priv?.explanation ?? p?.explanation) : undefined,
-    seats: seats.map((s) => ({ ...s, connected: s.id === botId || online(s.id) })),
+    seats: seats.map((s) => ({
+      ...s,
+      rating: s.id === botId && m.bot_rating != null ? m.bot_rating : s.rating,
+      connected: s.id === botId || online(s.id),
+      reconnectBy: !m.finished_at ? (s.reconnect_by?.getTime() ?? null) : null,
+    })),
     attempts,
   })
 }
@@ -450,7 +505,7 @@ export async function command(
   const seat = await one(c, 'select * from seats where match_id=$1 and player_id=$2', target, id)
   check(m && (joining || seat), 'Room not found', 404)
   const now = await clock(c)
-  await advance(c, m, now)
+  await advance(c, m, now, online)
   if (!action && !joining) return snapshot(c, m, id, online)
   if (joining) {
     check(!seat && m.state === 'WAITING', 'Invite expired or used')
@@ -490,6 +545,12 @@ export async function command(
     schema.empty.parse(body)
     check(['WAITING', 'COUNTDOWN'].includes(m.state) || (m.bot_ms && m.state === 'ACTIVE'))
     await finish(c, m, 'CANCELLED')
+  } else if (action === 'forfeit') {
+    schema.empty.parse(body)
+    check(m.state === 'ACTIVE' && !m.bot_ms, 'Only a live multiplayer duel can be forfeited')
+    const rival = (await players(c, target)).find((p) => p !== id)
+    check(rival)
+    await finish(c, m, 'FINISHED', rival, 'forfeit')
   } else if (action === 'ready') {
     schema.empty.parse(body)
     if (seat.ready) return { matchId: target }
@@ -609,7 +670,7 @@ export async function command(
     }
     await c.query('update matches set next_seq=next_seq+1,version=version+1 where id=$1', [target])
     if (type === 'patch') m.dirty = true
-    await advance(c, m, now)
+    await advance(c, m, now, online)
     return {
       matchId: target,
       attemptId: a.id,

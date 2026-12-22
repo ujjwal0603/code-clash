@@ -19,6 +19,8 @@ const editionKey = z
   .string()
   .max(20)
   .refine((key) => allCards.some((e) => e.key === key))
+export const queueBotSeconds = 60
+export const reconnectSeconds = 30
 export const botRequest = z
   .strictObject({
     pace,
@@ -26,7 +28,8 @@ export const botRequest = z
     difficulty: difficulty.optional(),
     edition: editionKey.optional(),
   })
-  .refine((b) => !b.edition || (!b.fromQueue && !b.difficulty))
+  .refine((b) => !b.fromQueue || (!b.edition && !b.difficulty))
+  .refine((b) => !b.edition || !b.difficulty)
 export const queue = z.strictObject({
   pace: pace.default('rapid'),
   track: z.enum(sources).default('Mixed'),
@@ -77,6 +80,8 @@ export const snapshot = z.object({
   kind: z.string(),
   ranked: z.boolean(),
   botMs: z.number().nullable().optional(),
+  botRating: z.number().nullable().optional(),
+  reason: z.string().nullable().optional(),
   huntLanguage: language,
   pace,
   elapsedMs: z.number().nullable(),
@@ -99,6 +104,7 @@ export const snapshot = z.object({
       voted: z.boolean(),
       submitted: z.boolean(),
       connected: z.boolean(),
+      reconnectBy: z.number().nullable().optional(),
       seat: z.number(),
       delta: z.number().nullable(),
       rating: z.number(),

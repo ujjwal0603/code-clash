@@ -1,3 +1,29 @@
+import { reconnectSeconds } from '../contracts'
+
+type Presence = { id: string; online: boolean; deadline: number | null }
+
+// Only live play starts a grace period. A reconnect at or past the deadline cannot
+// erase it in the gap between the deadline and the server's next maintenance pass.
+export function presence(seats: Presence[], now: number, end: number, disconnected = false) {
+  // An empty socket registry alone is inconclusive after startup or for HTTP-only
+  // games. A real disconnect event also covers two tabs dropping simultaneously.
+  const observed = disconnected || seats.some((s) => s.online || s.deadline != null)
+  const deadlines = seats.map(({ deadline, online }) => {
+    if (deadline != null && deadline <= now) return deadline
+    if (online || !observed) return null
+    return deadline ?? (now < end ? now + reconnectSeconds * 1000 : null)
+  })
+  const expired = deadlines.filter((d) => d != null && d <= now).length
+  const remaining = seats.find((s, i) => s.online && deadlines[i] == null)
+  const until = Math.max(0, ...deadlines.map((d) => d ?? 0))
+  return {
+    deadlines,
+    until,
+    winner: expired === 1 ? remaining?.id : undefined,
+    abandoned: expired === 2 || (expired === 1 && !remaining && until <= now),
+  }
+}
+
 export const normalize = (s: string) => s.replace(/\r\n/g, '\n').replace(/\n$/, '')
 export const day = (ms: number) => new Date(ms + 19800000).toISOString().slice(0, 10)
 export const windowFor = (wait: number) => Math.min(400, 100 + 50 * Math.floor(wait / 10000))
@@ -5,7 +31,11 @@ export const elo = (a: number, b: number, score: number) =>
   Math.round(24 * (score - 1 / (1 + 10 ** ((b - a) / 400))))
 export const timely = (now: number, start: number, end: number) => start <= now && now < end
 type Attempt = { type: string; player_id: string; verdict: string }
-type Decision = { state: 'ACTIVE' | 'SETTLING' | 'FINISHED' | 'VOID'; winner?: string; until?: number }
+type Decision = {
+  state: 'ACTIVE' | 'SETTLING' | 'FINISHED' | 'VOID'
+  winner?: string
+  until?: number
+}
 export function settle(attempts: Attempt[], now: number, end: number, until?: number): Decision {
   const finals = attempts.filter((a) => a.type === 'final')
   for (const a of finals) {

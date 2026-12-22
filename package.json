@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build --config vite.config.ts && node scripts/scan.mjs",
     "test": "vitest run packages/domain",
-    "test:integration": "vitest run tests/integration.test.ts tests/adaptive.test.ts",
+    "test:integration": "vitest run tests/integration.test.ts tests/adaptive.test.ts tests/departure.test.ts",
     "test:e2e": "playwright test",
     "test:judge": "vitest run tests/judge.test.ts tests/google.test.ts",
     "test:live": "vitest run tests/live.test.ts",

@@ -32,7 +32,13 @@ Migration 006 records the installation date once. PostgreSQL uses the calendar d
 
 Ranked and friendly code duels use the average Elo of both players on the selected clock. Easy is below 1300, Medium is 1300 through 1599 and Hard starts at 1600. The server first draws without replacement from questions new to both players, avoiding the previous topic where possible. When no mutually new question remains it avoids each player's last four distinct tasks when possible and draws among the least played, older choices. Ranked draws use ranked history across both clocks, so deliberate practice choices cannot force a rated draw. Unrated random games use all ended duels that reached the start. Daily Bug rotates through the full enabled hunt set. Friend Bug Hunts use each player's history for the requested language. A generated match stores one prompt, samples and private tests in PostgreSQL so both players and the judge see a consistent problem after reconnects.
 
-Play bot starts an unrated time trial at a chosen difficulty. After 15 seconds the ranked queue also offers a switch to Tempo Bot. The server checks the player slot under a lock so an existing human pairing wins a race with that switch. Tempo has a simulated finish time, no login and no rating. Submissions received before its target keep priority while the compiler returns a verdict.
+Play bot starts an unrated time trial at a chosen difficulty. After 60 seconds in ranked search you can keep waiting or switch to Tempo Bot. The server locks your queue slot, checks that you are still searching and uses the selected source and clock. Your Blitz or Rapid rating sets the simulated level, problem band and finishing time. Tempo Bot cannot earn or cost you Elo. Submissions received before its target keep priority while the compiler returns a verdict.
+
+### Leaving a duel
+
+Cancel the search, ready room or countdown without a rating change. Once a multiplayer duel starts, choose **Leave duel** and **Confirm forfeit** to concede immediately. A disconnect starts a 30-second grace period once the last connection closes. Return to the same account to resume your game. The clock keeps running. If your opponent stays online and you miss the deadline, they win. If both reconnect windows expire, the match is void.
+
+Only ranked games change ratings. A forfeit or disconnect win uses the ordinary Elo calculation for the selected clock. It does not count as a solved problem. The result and history explain how the duel ended. Migration 008 stores each player's reconnect deadline and the simulated bot level.
 
 The editor blocks copying, cutting, pasting and dropping code on the client. This is a fair-play aid. The server cannot determine whether a submission was typed by hand. The production runner supports Python 3, C++ and Java. Avoid secrets in all submissions.
 

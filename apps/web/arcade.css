@@ -453,6 +453,40 @@ a.privacy {
 .queue span {
   font-size: 14px;
 }
+.queueSummary {
+  display: grid;
+  gap: 4px;
+  margin-right: auto;
+}
+.duelControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 18px;
+  font-size: 14px;
+  color: #504b66;
+}
+.duelControls span {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+.duelControls.reconnecting {
+  background: #fff0b9;
+  color: var(--ink);
+  padding: 12px 14px;
+  border: var(--line);
+  border-radius: 10px;
+}
+button.forfeit {
+  background: #fff5ed;
+  color: #902e16;
+  min-height: 40px;
+  padding: 8px 14px;
+}
+button.forfeit:hover {
+  background: #ffdacd;
+}
 @media (max-width: 680px) {
   .botStrip {
     padding: 15px;

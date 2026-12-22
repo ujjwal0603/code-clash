@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { io, type Socket } from 'socket.io-client'
 import {
   Bot,
+  Flag,
+  WifiOff,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -26,6 +28,8 @@ import {
   language,
   languageNames,
   levelFor,
+  queueBotSeconds,
+  reconnectSeconds,
   type Difficulty,
   type Language,
   snapshot,
@@ -55,6 +59,7 @@ type Player = {
   ranked_wins: number
   state: string
   matchId: string | null
+  serverNow: string
   queuedAt: string | null
   track: Track
 }
@@ -216,6 +221,8 @@ function App() {
     const u: Player = await api('me')
     user(u)
     if (u.state === 'queued') {
+      offset.current = Date.parse(u.serverNow) - performance.now()
+      tick(Date.parse(u.serverNow))
       choosePace(u.pace)
       setTrack(u.track)
       sessionStorage.track = u.track
@@ -359,7 +366,7 @@ function App() {
       const fromQueue = action === 'fallback'
       try {
         const r = await api('rooms/bot', {
-          pace,
+          pace: fromQueue ? me?.pace : pace,
           fromQueue,
           ...(action === 'edition'
             ? { edition: card!.key }
@@ -417,6 +424,16 @@ function App() {
   // A finished match can arrive before the account refresh, especially on the winning tab.
   const badgePoints =
     match?.ranked && match.pace === pace && mine?.delta != null ? mine.rating : points
+  const rival = match?.seats.find((s) => s.id !== me?.id)
+  const returnBy = rival?.reconnectBy
+  const reconnectLeft = Math.max(0, Math.ceil(((returnBy ?? 0) - now) / 1000))
+  const offerRating = me?.pace === 'blitz' ? me.blitz_rating : me?.rating
+  useEffect(() => {
+    if (returnBy && !reconnectLeft && online) void sync(current.current)
+  }, [returnBy, reconnectLeft, online])
+  useEffect(() => {
+    if (!live && dialog === 'forfeit') open('')
+  }, [live, dialog])
   const wait = me?.queuedAt ? Math.max(0, Math.floor((now - Date.parse(me.queuedAt)) / 1000)) : 0
   const listPage = async (which: string, n = 0) => {
     rows(
@@ -517,7 +534,15 @@ function App() {
             </button>
           </div>
         )}
-        {me && !online && <p>Reconnecting to live updates…</p>}
+        {me && !online && (
+          <p>
+            {live && !match?.botMs
+              ? 'Connection lost. Reconnecting… Return within ' +
+                reconnectSeconds +
+                ' seconds to avoid a loss.'
+              : 'Reconnecting to live updates…'}
+          </p>
+        )}
         {current.current && screen !== 'room' && (
           <button className="primary" onClick={() => show('room')}>
             Return to room <ArrowRight />
@@ -525,15 +550,19 @@ function App() {
         )}
         {me?.state === 'queued' && !current.current && (
           <div className="queue">
-            <strong>
-              {mode} · {track} · Finding a rival · {wait}s
-            </strong>
-            {wait >= 15 ? (
+            <div className="queueSummary">
+              <strong>
+                {me.pace === 'blitz' ? 'Blitz' : 'Rapid'} · {me.track} · Finding a rival ·{' '}
+                {Math.floor(wait / 60)}:{String(wait % 60).padStart(2, '0')}
+              </strong>
+              <span>Cancel anytime without losing Elo.</span>
+            </div>
+            {wait >= queueBotSeconds ? (
               <button className="paper" disabled={busy} onClick={() => action('fallback')}>
-                <Bot /> Switch to bot · Unrated
+                <Bot /> Switch to bot · {offerRating} Elo level · Unrated
               </button>
             ) : (
-              <span>Bot available in {15 - wait}s</span>
+              <span>Bot available in {queueBotSeconds - wait}s</span>
             )}
             {wait >= 30 && screen !== 'daily' && (
               <button onClick={() => action('daily')}>Play daily</button>
@@ -541,8 +570,11 @@ function App() {
             <button
               onClick={() =>
                 void act(async () => {
-                  await api('queue', {}, 'DELETE')
-                  await restore()
+                  try {
+                    await api('queue', {}, 'DELETE')
+                  } finally {
+                    await restore()
+                  }
                 })
               }
             >
@@ -872,7 +904,9 @@ function App() {
                     )}
                     <span>
                       {match.botMs && n === 2
-                        ? 'Simulated opponent'
+                        ? match.botRating == null
+                          ? 'Simulated opponent'
+                          : 'Simulated · ' + match.botRating + ' Elo level'
                         : s && (s.connected ? '● Online' : '○ Away')}
                       {s &&
                         (s.voted
@@ -888,6 +922,39 @@ function App() {
                 )
               })}
             </div>
+            {!match.botMs && (live || (phase === 'SETTLING' && returnBy != null)) && (
+              <div className={'duelControls' + (returnBy ? ' reconnecting' : '')}>
+                {returnBy && online ? (
+                  <>
+                    <WifiOff aria-hidden="true" />
+                    <span>
+                      <b>{rival?.nickname} disconnected.</b>{' '}
+                      {reconnectLeft ? (
+                        <>
+                          You win if they don’t return in <b>{reconnectLeft}s</b>.
+                        </>
+                      ) : (
+                        'Checking the result…'
+                      )}
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    {match.ranked ? 'Leaving this duel costs Elo.' : 'Unrated duel.'} You have{' '}
+                    {reconnectSeconds}s to reconnect.
+                  </span>
+                )}
+                {live && (
+                  <button
+                    className="forfeit"
+                    disabled={busy || !online || !left}
+                    onClick={() => open('forfeit')}
+                  >
+                    <Flag aria-hidden="true" /> Leave duel
+                  </button>
+                )}
+              </div>
+            )}
             {match.botMs && !done && (
               <div className="botInfo">
                 <Bot />
@@ -938,7 +1005,12 @@ function App() {
                 )}
                 <p>
                   The countdown starts when both players are ready.{' '}
-                  {match.ranked && 'Both players have 30 seconds to confirm.'}
+                  {match.ranked && (
+                    <>
+                      Both players have 30 seconds to confirm. Cancel before the clock starts
+                      without losing Elo. Leaving during play counts as a loss.
+                    </>
+                  )}
                 </p>
                 <button
                   className="primary"
@@ -951,21 +1023,51 @@ function App() {
                 <button onClick={() => void act(() => send('cancel'))}>Cancel room</button>
               </>
             )}
-            {phase === 'COUNTDOWN' && <div className="count">{left || 'GO!'}</div>}
-            {phase === 'SETTLING' && <h2>Checking earlier submissions…</h2>}
+            {phase === 'COUNTDOWN' && (
+              <>
+                <div className="count">{left || 'GO!'}</div>
+                <button disabled={busy || !left} onClick={() => void act(() => send('cancel'))}>
+                  Cancel before start{match.ranked && ' · No Elo change'}
+                </button>
+              </>
+            )}
+            {phase === 'SETTLING' && (
+              <h2>
+                {returnBy
+                  ? 'Time’s up · Waiting for reconnection'
+                  : 'Checking earlier submissions…'}
+              </h2>
+            )}
             {done && (
               <>
                 <h2>
                   {phase === 'CANCELLED'
                     ? 'Room closed'
                     : phase === 'VOID'
-                      ? 'Judge unavailable · void'
+                      ? match.reason === 'abandoned'
+                        ? 'Both players disconnected · Void'
+                        : 'Judge unavailable · void'
                       : match.winnerId
                         ? match.winnerId === me?.id
                           ? 'You won!'
                           : 'Opponent won'
                         : 'Draw'}
                 </h2>
+                {match.reason === 'forfeit' && (
+                  <p>
+                    {match.winnerId === me?.id
+                      ? 'Your opponent forfeited the duel.'
+                      : 'You forfeited the duel.'}
+                  </p>
+                )}
+                {match.reason === 'disconnect' && (
+                  <p>
+                    {match.winnerId === me?.id
+                      ? 'Your opponent didn’t reconnect in time.'
+                      : 'You didn’t reconnect in time.'}
+                  </p>
+                )}
+                {match.ranked && phase !== 'FINISHED' && <p>Your Elo is unchanged.</p>}
                 <div className="actions">
                   {match.botMs ? (
                     <button className="primary" disabled={busy} onClick={() => action('bot')}>
@@ -1077,7 +1179,13 @@ function App() {
                       : r.kind === 'bug'
                         ? 'Bug Hunt'
                         : (r.pace === 'blitz' ? 'Blitz' : 'Rapid') + ' Code Duel'}{' '}
-                    · {r.outcome} ·{' '}
+                    · {r.outcome}
+                    {r.reason === 'forfeit'
+                      ? ' by forfeit'
+                      : r.reason === 'disconnect'
+                        ? ' by disconnect'
+                        : ''}{' '}
+                    ·{' '}
                     {r.delta != null && (
                       <b>
                         {r.delta > 0 ? '+' : ''}
@@ -1116,23 +1224,49 @@ function App() {
             <X />
           </button>
           <h2>
-            {dialog === 'edition'
-              ? card?.title
-              : dialog === 'bot'
-                ? 'Race Tempo Bot'
-                : dialog === 'signin'
-                  ? 'Sign in to CodeClash'
-                  : dialog === 'rating'
-                    ? 'How ratings work'
-                    : dialog === 'tour'
-                      ? 'Your first match'
-                      : dialog === 'join'
-                        ? 'Join a room'
-                        : dialog === 'daily'
-                          ? 'Daily Bug'
-                          : 'Code Duel'}
+            {dialog === 'forfeit'
+              ? 'Forfeit this duel?'
+              : dialog === 'edition'
+                ? card?.title
+                : dialog === 'bot'
+                  ? 'Race Tempo Bot'
+                  : dialog === 'signin'
+                    ? 'Sign in to CodeClash'
+                    : dialog === 'rating'
+                      ? 'How ratings work'
+                      : dialog === 'tour'
+                        ? 'Your first match'
+                        : dialog === 'join'
+                          ? 'Join a room'
+                          : dialog === 'daily'
+                            ? 'Daily Bug'
+                            : 'Code Duel'}
           </h2>
-          {dialog === 'signin' ? (
+          {dialog === 'forfeit' ? (
+            <>
+              <p>
+                {rival?.nickname} will win immediately.{' '}
+                {match?.ranked
+                  ? 'This counts as a ranked loss and your Elo will drop.'
+                  : 'This duel is unrated.'}
+              </p>
+              <div className="actions">
+                <button className="primary" onClick={() => open('')}>
+                  Keep playing
+                </button>
+                <button
+                  className="forfeit"
+                  disabled={!live || busy || !online}
+                  onClick={() => {
+                    open('')
+                    void act(() => send('forfeit'))
+                  }}
+                >
+                  Confirm forfeit
+                </button>
+              </div>
+            </>
+          ) : dialog === 'signin' ? (
             <React.Suspense fallback={<p>Opening sign-in…</p>}>
               <SignIn
                 api={api}
@@ -1166,7 +1300,14 @@ function App() {
                 CodeClash edition includes a prompt, starters and tests. Run samples and submit
                 here. Only CodeClash Elo changes. Blitz and Rapid use separate ratings. The pair’s
                 average selects Easy below 1300, Medium from 1300 to 1599 and Hard from 1600. After
-                15 seconds you can leave the queue to race Tempo Bot without changing Elo.
+                one minute you can keep searching or switch to an unrated Tempo Bot set to your
+                rating, clock and problem source.
+              </p>
+              <p>
+                <b>Leaving a duel.</b> Cancelling before play starts leaves your Elo unchanged.
+                Forfeiting during play gives your opponent the win. If you lose connection, you have{' '}
+                {reconnectSeconds} seconds to return while the clock runs. If both players stay
+                offline the game is void.
               </p>
               <p>Type your own code. The editor blocks copy, cut, paste and drag-and-drop.</p>
               <div className="actions">

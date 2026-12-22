@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
-test('test-only ranked pairing, draft recovery and asynchronous sample feedback', async ({
+test('ranked pairing, draft recovery, asynchronous samples and live forfeits', async ({
   browser,
 }) => {
-  const [a, b] = await Promise.all([browser.newPage(), browser.newPage()])
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()])
+  const [a, b] = await Promise.all(contexts.map((context) => context.newPage()))
   for (const p of [a, b]) {
     await p.goto('http://localhost:5192/')
     await expect(p.getByText('Write code against a friend.')).toBeVisible()
@@ -38,24 +39,38 @@ test('test-only ranked pairing, draft recovery and asynchronous sample feedback'
   await expect(b.getByText('final · wrong')).toHaveCount(0)
   await b.getByRole('button', { name: /^Submit/ }).click()
   await expect(b.getByText('final · wrong')).toBeVisible()
-  // Reproduce a final snapshot arriving while the profile response still has 1200.
-  // Isolated to this local UI test. Integration tests verify the actual settlement.
+  await a.getByRole('button', { name: 'Leave duel' }).click()
+  await a.getByRole('button', { name: 'Keep playing' }).click()
+  await expect(b.locator('.ratingResult')).toHaveCount(0)
+  await b.getByRole('button', { name: 'Leave duel' }).click()
+  await b.getByRole('button', { name: 'Confirm forfeit' }).click()
+  await expect(a.getByText('Your opponent forfeited the duel.')).toBeVisible()
+  await expect(b.getByText('You forfeited the duel.')).toBeVisible()
   for (const p of [a, b]) {
-    await p.route('**/api/v1/matches/*', async (route) => {
-      const response = await route.fetch()
-      const match = await response.json()
-      match.state = 'FINISHED'
-      for (const seat of match.seats) {
-        const won = seat.nickname === 'PilotA'
-        if (won) match.winnerId = seat.id
-        seat.delta = won ? 12 : -12
-        seat.rating = 1200 + seat.delta
-      }
-      await route.fulfill({ response, json: match })
-    })
-    await p.reload()
     const result = p === a ? '1212' : '1188'
     await expect(p.locator('.ratingResult')).toContainText(result + ' Elo')
     await expect(p.locator('header .badge')).toContainText(result)
+    await expect(p.getByText('First accepted solution')).toHaveCount(0)
+    await p.reload()
+    await expect(p.locator('.ratingResult')).toContainText(result + ' Elo')
+    await p.getByRole('button', { name: 'Queue again' }).click()
   }
+  for (const p of [a, b]) await p.getByText('Ready up').click()
+  await expect(a.getByRole('button', { name: 'Leave duel' })).toBeEnabled()
+  const extra = await b.context().newPage()
+  await extra.goto('http://localhost:5192/')
+  await expect(extra.getByRole('button', { name: 'Leave duel' })).toBeEnabled()
+  await b.close()
+  await a.reload()
+  await expect(a.locator('.seats')).not.toContainText('Away')
+  await expect(a.getByRole('button', { name: 'Leave duel' })).toBeEnabled()
+  await extra.close()
+  await expect(a.getByText('PilotB disconnected.')).toBeVisible()
+  await expect(a.getByText('Your opponent didn’t reconnect in time.')).toBeVisible({
+    timeout: 40000,
+  })
+  await expect(a.locator('.ratingResult')).toContainText('1212 → 1223 Elo')
+  await a.getByRole('button', { name: 'History' }).click()
+  await expect(a.getByText(/Win by disconnect/)).toBeVisible()
+  await expect(a.getByText(/Win by forfeit/)).toBeVisible()
 })

@@ -217,6 +217,15 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     await a.call('queue', { pace: 'blitz', track: 'Codeforces' })
     const key = randomUUID()
     const bot = { pace: 'blitz', fromQueue: true }
+    await expect(a.call('rooms/bot', bot, key)).rejects.toMatchObject({ status: 409 })
+    await expect(a.call('rooms/bot', { ...bot, difficulty: 'Easy' })).rejects.toMatchObject({
+      status: 400,
+    })
+    expect((await a.call('me')).state).toBe('queued')
+    await db.query(
+      "update player_slots set queued_at=clock_timestamp()-interval '60 seconds' where player_id=$1",
+      [a.id],
+    )
     const first = await a.call('rooms/bot', bot, key)
     expect(await a.call('rooms/bot', bot, key)).toEqual(first)
     const path = 'matches/' + first.matchId
@@ -224,7 +233,9 @@ it('atomically starts practice, honours earlier pending code and keeps bot resul
     const m = await a.call(path)
     expect(m.ranked).toBe(false)
     expect(m.botMs).toBeGreaterThan(0)
-    expect(m.seats[1].ready).toBe(true)
+    expect(m.seats[1]).toMatchObject({ ready: true, rating: 1700 })
+    expect(m.botRating).toBe(1700)
+    expect(m.botMs).toBe(112000)
     expect(m.puzzle).toBeUndefined()
     await a.call(path + '/ready', {})
     const activate = async (mid: string) =>
