@@ -106,7 +106,11 @@ export async function make(
   last?: string,
   huntLanguage: schema.Language = 'python3',
   pace: schema.Pace = 'rapid',
-  bot?: { fromQueue: boolean; difficulty?: schema.Difficulty; edition?: string },
+  bot?: {
+    fromQueue: boolean
+    difficulty?: schema.Difficulty
+    edition?: string
+  },
 ) {
   const held = await slots(c, ids, ranked || bot?.fromQueue ? 'queued' : 'free')
   if (bot) {
@@ -157,29 +161,29 @@ export async function make(
       m.id,
       botId,
     ])
-  for (const [i, id] of ids.entries()) {
-    await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,$3)', [
-      m.id,
-      id,
-      i + 1,
-    ])
-    await c.query(
-      "update player_slots set state='matched',match_id=$1,queued_at=null,heartbeat_at=null where player_id=$2",
-      [m.id, id],
-    )
-    if (ranked) await event(c, id, 'paired', m.id)
-  }
+  // The slots were locked in player-id order above. Seat order is draw order.
+  await c.query(
+    `with seated as (
+      insert into seats(match_id,player_id,seat_no)
+      select $1,player_id,n from unnest($2::uuid[]) with ordinality as draw(player_id,n)
+      returning player_id
+    ) update player_slots set state='matched',match_id=$1,queued_at=null,heartbeat_at=null
+      where player_id in (select player_id from seated)`,
+    [m.id, ids],
+  )
+  if (ranked) for (const id of ids) await event(c, id, 'paired', m.id)
   return m
 }
 async function invite(c: DB, m: Row, id: string) {
   const secret = token()
-  await c.query('delete from invites where match_id=$1', [m.id])
-  await c.query('insert into invites(token_hash,match_id,expires_at) values($1,$2,$3)', [
-    hash(secret),
-    m.id,
-    m.ready_deadline,
-  ])
-  await event(c, id, 'issued', m.id, hash(secret))
+  await c.query(
+    `with revoked as (delete from invites where match_id=$2),
+    issued as (insert into invites(token_hash,match_id,expires_at) values($1,$2,$3)
+      returning token_hash,match_id)
+    insert into pilot_events(actor,event,match_id,mode)
+      select $4,'issued',match_id,token_hash from issued`,
+    [hash(secret), m.id, m.ready_deadline, hash(id)],
+  )
   return { matchId: m.id, token: secret }
 }
 type Row = Record<string, any>
@@ -519,9 +523,15 @@ export async function command(
   check(target, 'Invite expired or used', 409)
   // Read the seat in a fresh snapshot after any wait for the match lock.
   const m = await lock(c, target)
-  const seat = await one(c, 'select * from seats where match_id=$1 and player_id=$2', target, id)
+  // This statement runs after the lock wait. Both ready flags and the clock
+  // therefore reflect the preceding command even for simultaneous requests.
+  const { rows: occupants } = await c.query(
+    'select player_id,seat_no,ready,clock_timestamp() as observed from seats where match_id=$1 order by seat_no',
+    [target],
+  )
+  const seat = occupants.find((s) => s.player_id === id)
   check(m && (joining || seat), 'Room not found', 404)
-  const now = await clock(c)
+  const now = +occupants[0].observed
   await advance(c, m, now, online)
   if (!action && !joining) return snapshot(c, m, id, online)
   if (joining) {
@@ -536,12 +546,12 @@ export async function command(
       ).rowCount,
       'Invite expired or used',
     )
-    await c.query('insert into seats(match_id,player_id,seat_no) values($1,$2,2)', [target, id])
-    await c.query("update player_slots set state='matched',match_id=$1 where player_id=$2", [
-      target,
-      id,
-    ])
-    const participants = await players(c, target)
+    await c.query(
+      `with seated as (insert into seats(match_id,player_id,seat_no) values($1,$2,2) returning player_id)
+       update player_slots set state='matched',match_id=$1 where player_id in (select player_id from seated)`,
+      [target, id],
+    )
+    const participants = [...occupants.map((s) => s.player_id), id]
     const choice =
       m.kind === 'code'
         ? await chooseCode(c, participants, m.pace)
@@ -573,9 +583,7 @@ export async function command(
     if (seat.ready) return { matchId: target }
     check(m.state === 'WAITING')
     await c.query('update seats set ready=true where match_id=$1 and player_id=$2', [target, id])
-    if (
-      (await one(c, 'select count(*) n from seats where match_id=$1 and ready', target)).n === '2'
-    ) {
+    if (occupants.length === 2 && occupants.some((s) => s.player_id !== id && s.ready)) {
       if (m.kind === 'code') {
         check(await available(c), 'Judge unavailable', 503)
         await c.query('insert into budgets(day) values(current_date) on conflict do nothing')
@@ -594,13 +602,13 @@ export async function command(
         ])
       }
       // Budget contention can delay readiness. Both players get the full countdown.
-      const start = (await clock(c)) + 3000
       const duration = m.kind === 'bug' ? 90_000 : m.pace === 'blitz' ? 180_000 : 600_000
-      await c.query("update matches set state='COUNTDOWN',starts_at=$2,ends_at=$3 where id=$1", [
-        target,
-        new Date(start),
-        new Date(start + duration),
-      ])
+      await c.query(
+        `update matches set state='COUNTDOWN',starts_at=t,ends_at=t+$2*interval '1 millisecond',
+         version=version+1 from (select date_trunc('milliseconds',clock_timestamp())+interval '3 seconds' t) timer where id=$1`,
+        [target, duration],
+      )
+      return { matchId: target }
     }
   } else if (action === 'rematch') {
     schema.empty.parse(body)

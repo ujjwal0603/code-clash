@@ -3,14 +3,20 @@ import { sandbox } from './local'
 import { source } from '../packages/contracts'
 
 it('keeps account changes owner-scoped, revokes other browsers and restricts service counts', async () => {
-  const app = await sandbox(3060, { TEST_IDENTITY: '1' })
+  const app = await sandbox(3060, {
+    TEST_IDENTITY: '1',
+    GOOGLE_CLIENT_ID: 'test.apps.googleusercontent.com',
+  })
   const { db, origin, guest } = app
   try {
     const blocked = await fetch(origin + '/api/v1/me/account')
     expect(blocked.status).toBe(401)
     const id = blocked.headers.get('x-request-id')
     expect(id).toMatch(/^[a-f0-9-]{36}$/)
-    expect(await blocked.json()).toMatchObject({ code: 'UNAUTHORIZED', requestId: id })
+    expect(await blocked.json()).toMatchObject({
+      code: 'UNAUTHORIZED',
+      requestId: id,
+    })
     expect(blocked.headers.get('cache-control')).toBe('no-store')
     expect(blocked.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
     const rejected = await fetch(origin + '/api/v1/me/profile', {
@@ -25,11 +31,27 @@ it('keeps account changes owner-scoped, revokes other browsers and restricts ser
     expect(rejected.status).toBe(403)
     const tooLarge = await fetch(origin + '/api/v1/guests', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin, 'x-codeclash': '1' },
+      headers: {
+        'content-type': 'application/json',
+        origin,
+        'x-codeclash': '1',
+      },
       body: JSON.stringify({ nickname: 'A'.repeat(211000) }),
     })
     expect(tooLarge.status).toBe(413)
     expect(source.safeParse({ source: 'a\0b', language: 'cpp' }).success).toBe(false)
+    const probe = await guest('Probe')
+    const challenge = await probe.call('auth/challenge', { kind: 'google' })
+    expect(challenge.clientId).toBe('test.apps.googleusercontent.com')
+    expect(challenge.challenge.length).toBeGreaterThan(20)
+    const invalid = { kind: 'google', response: 'not-a-google-token' }
+    await expect(probe.call('auth/verify', invalid)).rejects.toMatchObject({
+      status: 403,
+    })
+    expect((await db.query('select 1 from sign_in_challenges')).rowCount).toBe(0)
+    await expect(probe.call('auth/verify', invalid)).rejects.toMatchObject({
+      status: 403,
+    })
     const a = await guest('Alice')
     const b = await guest('Other')
     const old = await guest('Spare')

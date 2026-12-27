@@ -47,6 +47,9 @@ it('serializes competing guests, replays, recovery, queue races, leases, quota a
     })
     await Promise.all([a, a, peer, peer].map((p) => p.call(path + '/ready', {})))
     const first = await a.call(path)
+    expect(first.state).toBe('COUNTDOWN')
+    expect(first.endsAt - first.startsAt).toBe(90000)
+    expect(first.seats.every((s: { ready: boolean }) => s.ready)).toBe(true)
     expect(first.puzzle).toBeUndefined()
     await db.query("update matches set starts_at=now()-interval '1 second' where id=$1", [
       room.matchId,

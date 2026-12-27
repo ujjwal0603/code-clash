@@ -51,3 +51,11 @@ The repeat met the 500 ms opponent-update target and missed the 250 ms command t
 3. Before any cutover, rehearse the Docker image, signed-in redirect, domain-bound passkey and quota-limited external execution on an isolated staging destination. Repeat the latency measurement at planned load. Keep one web replica.
 4. Drain writes, save the existing database with a separately protected key and test a restore before switching. Use the original PILOT_CONTENT_KEY and SESSION_SECRET for an in-place upgrade. Apply migrations and seed with pnpm release:db exactly once in the deployment workflow. Check /api/v1/health/ready and /api/v1/capabilities separately.
 5. On failure, stop new writes. Preserve the failed database for reconciliation. Return traffic to the previously tested application and database pair. Restoring a snapshot loses later writes unless reconciled. Do not blindly downgrade the live schema.
+
+## Follow-up before Railway rollout
+
+The database pool now defaults to six connections with a 30-second idle timeout. New games batch seat assignment and slot writes. Invites and audit records share a query. Ready-up reads the clock and both seats after the match lock and sets both countdown timestamps together. This keeps one countdown for simultaneous players.
+
+A fresh 20-client local baseline recorded a 327 ms command p95 over 30 games. Repeating the original 44-second test after these changes completed 60 games and 300 commands, with no failures, missed updates, or outcome conflicts. Command p50 was 62 ms and p95 was 119 ms. Peer p95 was 209 ms. Both targets passed locally. These numbers exclude network time to Railway and third-party compilers.
+
+All 29 automated checks passed, including the populated 008 to 009 migration, duplicate readiness and Google challenge replay rejection. The production build, type checks, lint and local release rehearsal passed. On the existing Railway instance, C++, Java and Python each passed a real Two Sum sample against OnlineCompiler.io in an unranked practice room. The Google challenge returned a web client ID and rejected an invalid response and subsequent replay. Railway backups require Pro on this workspace. The saved source bundle contains no player records.
