@@ -1,5 +1,6 @@
 import { language, type Language } from '../../packages/contracts'
 import { normalize } from '../../packages/domain/rules'
+import { dailyCap } from './limits'
 type Config = Record<string, string | undefined>
 export type Result = { verdict: string; feedback?: string }
 export class Judge {
@@ -23,10 +24,10 @@ export class Judge {
         (settings.JUDGE_MODE !== 'remote' ||
           url.protocol !== 'https:' ||
           settings.JUDGE_ISOLATION_CONFIRMED !== 'true')) ||
-      !settings.JUDGE_AUTH_TOKEN ||
+      !settings.JUDGE_AUTH_TOKEN?.trim() ||
       !Object.keys(this.ids).length ||
       url.href !== url.origin + '/' ||
-      !(Number(settings.JUDGE_DAILY_CAP) > 0)
+      !dailyCap(settings)
     )
       throw Error('Judge disabled: check isolation, endpoint, token, runtime and cap')
     this.url = url.origin
@@ -36,7 +37,10 @@ export class Judge {
       method: body ? 'POST' : 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(3500),
-      headers: { 'X-Auth-Token': this.settings.JUDGE_AUTH_TOKEN!, 'Content-Type': 'application/json' },
+      headers: {
+        'X-Auth-Token': this.settings.JUDGE_AUTH_TOKEN!,
+        'Content-Type': 'application/json',
+      },
       body: body ? JSON.stringify(body) : undefined,
     })
     if (!res.ok || !res.body) {
@@ -59,11 +63,19 @@ export class Judge {
     return JSON.parse(Buffer.concat(chunks).toString())
   }
   async check() {
-    this.languages = []
+    // Concurrent submissions can keep using the last verified runtime set
+    // while a periodic capability refresh is in flight.
+    try {
+      this.languages = await this.probe()
+    } catch (error) {
+      this.languages = []
+      throw error
+    }
+  }
+  private async probe() {
     const cfg = await this.request('/config_info')
     if (
       cfg.enable_network !== false ||
-      cfg.max_cpu_time_limit < 2 ||
       !(
         cfg.max_wall_time_limit >= 5 &&
         cfg.max_memory_limit >= 262144 &&
@@ -73,21 +85,27 @@ export class Judge {
       )
     )
       throw Error('Incompatible judge configuration')
-    const patterns = { cpp: /^C\+\+(?:\s|\(|$)/i, java: /^Java(?:\s|\(|$)/i, python3: /^Python \(?3/i }
+    const patterns = {
+      cpp: /^C\+\+(?:\s|\(|$)/i,
+      java: /^Java(?:\s|\(|$)/i,
+      python3: /^Python \(?3/i,
+    }
     const tested = await Promise.all(
       language.options.map(async (lang) => {
         const id = this.ids[lang]
         if (!id || (lang === 'java' && !(cfg.max_max_processes_and_or_threads >= 32))) return
         try {
           const runtime = await this.request('/languages/' + id)
-          if (runtime.id === id && patterns[lang].test(runtime.name) && !runtime.is_archived) return lang
+          if (runtime.id === id && patterns[lang].test(runtime.name) && !runtime.is_archived)
+            return lang
         } catch {
           return
         }
       }),
     )
-    this.languages = tested.filter((v): v is Language => !!v)
-    if (!this.languages.length) throw Error('No compatible runtime')
+    const supported = tested.filter((v): v is Language => !!v)
+    if (!supported.length) throw Error('No compatible runtime')
+    return supported
   }
   async create(source: string, input: string, lang: Language = 'python3'): Promise<string> {
     if (!this.languages.includes(lang)) throw Error('Compiler unavailable')

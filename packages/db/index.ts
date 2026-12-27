@@ -4,26 +4,46 @@ config({ quiet: true })
 export const env = process.env
 if (!env.DATABASE_URL) throw Error('Set DATABASE_URL in .env')
 if (env.JUDGE_MODE === 'stub' && env.NODE_ENV !== 'test') throw Error('Stub is test-only')
+const max = Number(env.DB_POOL_MAX ?? 16)
+if (!Number.isInteger(max) || max < 1 || max > 100) throw Error('DB_POOL_MAX must be 1 to 100')
 export const pool = new pg.Pool({
   connectionString: env.DATABASE_URL,
   options: '-c timezone=UTC',
-  max: 16,
+  max,
+  connectionTimeoutMillis: 5000,
+  lock_timeout: 3000,
+  statement_timeout: 12000,
+  idle_in_transaction_session_timeout: 30000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
 })
 pool.on('error', () => console.warn('Database connection lost'))
 export type DB = pg.PoolClient
 export async function tx<T>(fn: (c: DB) => Promise<T>): Promise<T> {
   for (let i = 0; ; i++) {
     const c = await pool.connect()
+    let broken = false
+    const onError = () => {
+      broken = true
+    }
+    c.on('error', onError)
     try {
       await c.query('begin')
       const r = await fn(c)
       await c.query('commit')
       return r
     } catch (e) {
-      await c.query('rollback')
-      if (i >= 2 || !['40001', '40P01'].includes((e as pg.DatabaseError).code ?? '')) throw e
+      try {
+        await c.query('rollback')
+      } catch {
+        // A terminated session cannot be reused. Preserve the original failure.
+        broken = true
+      }
+      if (broken || i >= 2 || !['40001', '40P01'].includes((e as pg.DatabaseError)?.code ?? ''))
+        throw e
     } finally {
-      c.release()
+      c.off('error', onError)
+      c.release(broken)
     }
     await new Promise((r) => setTimeout(r, 20 + Math.random() * 80))
   }

@@ -1,3 +1,7 @@
+## 27 December 2026 · Isolated production upgrade
+
+Work continued from 61c18a2 in a separate repository. See [the candidate record](docs/UPGRADE.md) for phase outcomes, tests, latency and remaining release checks. The prior notes below describe earlier versions. The candidate adds account and operator controls, safer recovery, migration 009, batched matching, bounded judging, responsive screens and accessibility checks. It is not deployed.
+
 # CodeClash checkpoints
 
 1. Compared both files against the supplied ZIP. Read the architecture and prompt. Initialized the repository in D:\game and kept both documents. Installed project-local pnpm 10.34.10 and PostgreSQL 17.5 because Docker was offline.

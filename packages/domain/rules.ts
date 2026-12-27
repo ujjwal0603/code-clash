@@ -1,4 +1,5 @@
-import { reconnectSeconds } from '../contracts'
+import { reconnectSeconds, type Pace } from '../contracts'
+import type { Track } from '../contracts/catalog'
 
 type Presence = { id: string; online: boolean; deadline: number | null }
 
@@ -27,6 +28,45 @@ export function presence(seats: Presence[], now: number, end: number, disconnect
 export const normalize = (s: string) => s.replace(/\r\n/g, '\n').replace(/\n$/, '')
 export const day = (ms: number) => new Date(ms + 19800000).toISOString().slice(0, 10)
 export const windowFor = (wait: number) => Math.min(400, 100 + 50 * Math.floor(wait / 10000))
+export type Candidate = {
+  id: string
+  rating: number
+  pace: Pace
+  track: Track
+  wait: number
+  last: string | null
+}
+
+// Input is ordered by enqueue time, then player ID. Keep the first equally
+// suitable rival, so the longest wait wins a tie without another sort.
+export function pairings<T extends Candidate>(queue: T[], limit: number) {
+  const pairs: [T, T][] = []
+  const taken = new Set<string>()
+  for (const a of queue) {
+    if (pairs.length >= limit) break
+    if (taken.has(a.id)) continue
+    let best: T | undefined
+    let bestRepeat = true,
+      bestGap = Infinity
+    for (const b of queue) {
+      if (a.id === b.id || taken.has(b.id) || a.pace !== b.pace) continue
+      if (a.track !== 'Mixed' && b.track !== 'Mixed' && a.track !== b.track) continue
+      const gap = Math.abs(a.rating - b.rating)
+      if (gap > Math.min(windowFor(a.wait), windowFor(b.wait))) continue
+      const repeat = a.last === b.id || b.last === a.id
+      if ((repeat && !bestRepeat) || (repeat === bestRepeat && gap >= bestGap)) continue
+      best = b
+      bestGap = gap
+      bestRepeat = repeat
+    }
+    if (best) {
+      pairs.push([a, best])
+      taken.add(a.id)
+      taken.add(best.id)
+    }
+  }
+  return pairs
+}
 export const elo = (a: number, b: number, score: number) =>
   Math.round(24 * (score - 1 / (1 + 10 ** ((b - a) / 400))))
 export const timely = (now: number, start: number, end: number) => start <= now && now < end

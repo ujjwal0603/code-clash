@@ -1,22 +1,13 @@
-import Fastify from 'fastify'
+import { createHttp, limit, clearLimits, logEvent } from './http'
+import { identity, newSession, manageAccount, serviceActivity } from './accounts'
+import { refreshSessions, cleanup } from './maintenance'
 import { progress } from './progress'
 import { practice, calendar, syncLinks } from './practice'
 import { Server } from 'socket.io'
 import { resolve } from 'node:path'
-import { ZodError } from 'zod'
 import { pool, env, tx, one, clock, type DB } from '../../packages/db'
 import * as s from '../../packages/contracts'
-import {
-  Fault,
-  check,
-  token,
-  command,
-  lock,
-  advance,
-  available,
-  runtimes,
-  retryAfter,
-} from './game'
+import { check, token, command, lock, advance, available, runtimes, retryAfter } from './game'
 import { createHmac } from 'node:crypto'
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { googleEnabled, googleLogin } from './google'
@@ -31,6 +22,8 @@ const prod = env.NODE_ENV === 'production',
 if (
   prod &&
   (!origin.startsWith('https://') ||
+    new URL(origin).origin !== origin ||
+    env.JUDGE_MODE === 'stub' ||
     !env.SESSION_SECRET ||
     env.SESSION_SECRET.length < 32 ||
     env.TEST_IDENTITY)
@@ -40,7 +33,9 @@ if (!prod && !env.SESSION_SECRET && !existsSync('.secret'))
   writeFileSync('.secret', token(), { mode: 0o600, flag: 'wx' })
 const secret = env.SESSION_SECRET || readFileSync('.secret', 'utf8')
 const sign = (v: string) => createHmac('sha256', secret).update(v).digest('hex')
-const app = Fastify({ bodyLimit: 210000, logger: false })
+const app = createHttp(prod, wake)
+const login = (c: DB, name: string, provider: string | null, old: string) =>
+  newSession(c, name, provider, old, sign)
 const io = new Server(app.server, {
   maxHttpBufferSize: 2048,
   allowRequest: (req, cb) => cb(null, req.headers.origin === origin),
@@ -51,6 +46,7 @@ const canPark =
   !!env.RAILWAY_PUBLIC_DOMAIN &&
   ['off', 'onlinecompiler', 'wandbox'].includes(env.JUDGE_MODE || 'off')
 let parked = false
+let closing = false
 let nextIdleCheck = Date.now() + 60000
 function wake() {
   parked = false
@@ -63,35 +59,6 @@ const cookie = (v = '', key = 'cc') =>
     ?.slice(key.length + 1) || ''
 const setCookie = (v: string, key = 'cc', ttl = 1209600) =>
   key + '=' + v + '; Path=/; SameSite=Lax; HttpOnly; Max-Age=' + ttl + (prod ? '; Secure' : '')
-const limits = new Map<string, { count: number; until: number }>()
-function limit(k: string, n: number) {
-  let val = limits.get(k)
-  if (!val || val.until < Date.now()) limits.set(k, (val = { count: 0, until: Date.now() + 60000 }))
-  check(++val.count <= n, 'Try again in one minute', 429)
-}
-async function identity(key: string) {
-  const p = (
-    await pool.query(
-      `select p.id,p.nickname,p.rating,p.ranked_games games,p.blitz_rating,p.blitz_games,p.provider_id is not null verified,s.expires_at from sessions s join players p on p.id=s.player_id where token_hash=$1 and revoked_at is null and expires_at>now()`,
-      [key],
-    )
-  ).rows[0]
-  check(p, 'Sign in to play', 401)
-  return p
-}
-async function login(c: DB, name: string, provider: string | null, old: string) {
-  const p = await one(
-    c,
-    `insert into players(nickname,provider_id) values($1,$2) on conflict(provider_id) do update set nickname=case when players.provider_id like 'google:%' then players.nickname else excluded.nickname end returning id`,
-    name,
-    provider,
-  )
-  await c.query('insert into player_slots(player_id) values($1) on conflict do nothing', [p.id])
-  const v = token()
-  await c.query('update sessions set revoked_at=now() where token_hash=$1', [old])
-  await c.query('insert into sessions(token_hash,player_id) values($1,$2)', [sign(v), p.id])
-  return v
-}
 function revoke(k: string) {
   io.to('s' + k).emit('session.revoked', {})
   io.in('s' + k).disconnectSockets(true)
@@ -133,6 +100,7 @@ io.on('connection', (socket) => {
   const { id, k } = socket.data
   socket.join(['p' + id, 's' + k])
   const refresh = () => {
+    if (closing) return
     wake()
     void refreshPresence(id, !socket.connected).catch(() =>
       console.warn('Presence update deferred'),
@@ -178,47 +146,6 @@ io.on('connection', (socket) => {
     if (s.uuid.safeParse(mid).success) socket.leave('m' + mid)
   })
 })
-app.addHook('onRequest', async (req, res) => {
-  res
-    .header('X-Content-Type-Options', 'nosniff')
-    .header('Referrer-Policy', googleButton() ? 'strict-origin' : 'no-referrer')
-    .header(
-      'Content-Security-Policy',
-      (googleButton()
-        ? "img-src 'self' data:; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; "
-        : '') +
-        "default-src 'self'; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-    )
-  if (req.url.startsWith('/api/')) res.header('Cache-Control', 'no-store')
-})
-app.addHook('onResponse', async (req) => {
-  if (req.url.startsWith('/api/') && !req.url.startsWith('/api/v1/health/')) wake()
-})
-app.setErrorHandler((err: Error, _req, res) => {
-  const status =
-    err instanceof Fault ? err.status : err instanceof ZodError || 'statusCode' in err ? 400 : 503
-  if (status === 429) res.header('Retry-After', '60')
-  if (status === 503) console.warn('API unavailable', err.name, (err as { code?: string }).code)
-  res.code(status).send({
-    code: (
-      {
-        400: 'INVALID',
-        401: 'UNAUTHORIZED',
-        403: 'FORBIDDEN',
-        404: 'NOT_FOUND',
-        409: 'CONFLICT',
-        429: 'LIMIT',
-        503: 'UNAVAILABLE',
-      } as Record<number, string>
-    )[status],
-    message:
-      err instanceof Fault
-        ? err.message
-        : status === 400
-          ? 'Check the request fields'
-          : 'Service unavailable',
-  })
-})
 app.route({
   method: ['GET', 'POST', 'DELETE'],
   url: '/api/v1/*',
@@ -238,15 +165,21 @@ app.route({
     }
     if (path === 'health/live' && !write) return { ok: true }
     if (path === 'health/ready' && !write) {
-      const puzzles = await pool.query("select 1 from puzzles where enabled and kind='bug' limit 1")
-      check(puzzles.rowCount, 'No playable puzzles loaded', 503)
+      const puzzles = await pool.query(
+        "select 1 from puzzles where enabled and kind='bug' and exists(select 1 from migrations where name='009_integrity.sql') limit 1",
+      )
+      check(puzzles.rowCount, 'Database setup incomplete', 503)
       return { ok: true }
     }
     if (path === 'library' && !write) return calendar()
     if (path === 'practice' && !write) return practice()
     if (path === 'capabilities' && !write) {
-      const judge = await tx(available),
-        github = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET)
+      const { judge, languages, delay } = await tx(async (c) => ({
+        judge: await available(c),
+        languages: await runtimes(c),
+        delay: await retryAfter(c),
+      }))
+      const github = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET)
       return {
         judge,
         github,
@@ -254,8 +187,8 @@ app.route({
         googleButton: googleButton(),
         passkeys: passkeysOn(),
         compiler: compilerName(),
-        retryAfter: await tx(retryAfter),
-        languages: await tx(runtimes),
+        retryAfter: delay,
+        languages,
         ranked: judge && enabled(),
       }
     }
@@ -303,6 +236,7 @@ app.route({
       revoke(k)
       return res.header('Set-Cookie', [setCookie(v), setCookie('', 'flow', 0)]).redirect('/')
     }
+    if (path === 'me' && !write) return identity(k, true)
     const player = await identity(k),
       id = player.id
     if (path === 'logout' && method === 'POST') {
@@ -311,6 +245,27 @@ app.route({
       revoke(k)
       res.header('Set-Cookie', setCookie('', 'cc', 0))
       return { ok: true }
+    }
+    if (path === 'me/account' && method === 'GET') return (await manageAccount(id, k, 'read')).info
+    if ((path === 'me/profile' || path === 'me/sessions/revoke') && method === 'POST') {
+      limit('settings' + id, 15)
+      const result = await manageAccount(
+        id,
+        k,
+        path === 'me/profile' ? 'profile' : 'revoke',
+        req.body,
+      )
+      for (const session of result.revoked) revoke(session)
+      if (path === 'me/profile') io.to('p' + id).emit('queue.changed', {})
+      return result.info
+    }
+    if (path === 'ops/status' && method === 'GET') {
+      limit('ops' + id, 30)
+      return serviceActivity(
+        id,
+        player.verified,
+        () => new Set([...io.sockets.sockets.values()].map((s) => s.data.id)).size,
+      )
     }
     if (path === 'me/progress' && method === 'GET') return progress(id)
     if (path === 'me/library' && method === 'GET') {
@@ -326,21 +281,6 @@ app.route({
         [id],
       )
       return rows
-    }
-    if (path === 'me' && !write) {
-      const slot = (
-        await pool.query(
-          'select state,pace,track,match_id "matchId",queued_at "queuedAt",clock_timestamp() "serverNow" from player_slots where player_id=$1',
-          [id],
-        )
-      ).rows[0]
-      const stats = (
-        await pool.query(
-          `select count(*)::int played,count(*) filter(where m.winner_id=$1)::int wins,count(*) filter(where m.winner_id is null)::int draws, count(*) filter(where m.ranked and m.winner_id=$1)::int ranked_wins from matches m join seats s on s.match_id=m.id where s.player_id=$1 and m.state='FINISHED'`,
-          [id],
-        )
-      ).rows[0]
-      return { ...player, ...slot, ...stats }
     }
     const game = write
       ? /^(rooms(\/bot|\/join|\/[^/]+\/invite)?|matches\/[^/]+\/(ready|cancel|forfeit|answers|rematch|runs|submissions)|daily\/answers)$/.test(
@@ -398,6 +338,7 @@ app.route({
 if (prod)
   await app.register((await import('@fastify/static')).default, {
     root: resolve('apps/web/dist'),
+    cacheControl: false,
   })
 async function notifyAttempts(mid: string) {
   const attempts = await pool.query(
@@ -455,8 +396,18 @@ async function sweep() {
     busy = false
   }
 }
-const safe = (fn: () => Promise<unknown>) => () =>
-  !parked && void fn().catch(() => console.warn('Maintenance delayed'))
+const safe = (fn: () => Promise<unknown>) => {
+  let running = false
+  return () => {
+    if (parked || running) return
+    running = true
+    void fn()
+      .catch(() => logEvent('maintenance.delayed'))
+      .finally(() => {
+        running = false
+      })
+  }
+}
 const timers = [
   setInterval(() => {
     void syncLinks()
@@ -470,15 +421,9 @@ const timers = [
   ),
   setInterval(
     safe(async () => {
-      for (const [k, v] of limits) if (v.until < Date.now()) limits.delete(k)
-      for (const socket of io.sockets.sockets.values())
-        try {
-          await identity(socket.data.k)
-        } catch {
-          socket.disconnect()
-        }
-      await pool.query(`delete from sign_in_challenges where expires_at<now();delete from invites where expires_at<now();delete from command_receipts where expires_at<now();delete from sessions where expires_at<now() or revoked_at is not null;update judge_jobs set status='done',lease_until=null,provider_token=null,lease_generation=lease_generation+1 where status!='done' and attempt_id in (select id from attempts where verdict!='pending');delete from submissions where expires_at<now() or attempt_id in (select id from attempts where verdict!='pending');
- with old as (delete from pilot_events where at<now()-interval '30 days' returning at,event) insert into event_totals select at::date,event,count(*) from old group by 1,2 on conflict(day,event) do update set total=event_totals.total+excluded.total`)
+      clearLimits()
+      await refreshSessions(io)
+      await cleanup()
     }),
     60000,
   ),
@@ -487,10 +432,12 @@ await app.listen({
   port: Number(env.PORT || 3000),
   host: prod ? '0.0.0.0' : '127.0.0.1',
 })
-console.log('CodeClash', origin)
+logEvent('server.ready', { mode: prod ? 'production' : 'local', port: Number(env.PORT || 3000) })
 void syncLinks()
 for (const sig of ['SIGTERM', 'SIGINT'])
   process.once(sig, async () => {
+    if (closing) return
+    closing = true
     timers.forEach(clearInterval)
     io.close()
     await app.close()

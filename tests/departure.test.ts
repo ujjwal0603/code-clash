@@ -99,7 +99,11 @@ it('distinguishes cancellation, resumable disconnects, forfeits and abandoned ma
       games: 0,
     })
     expect(await ledger()).toBe(2)
-    expect((await a.call('me/progress')).totals.solves).toBe(0)
+    expect(await a.call('me/progress')).toMatchObject({
+      earned: ['crown'],
+      current: 0,
+      totals: { solves: 0, rankedWins: 1 },
+    })
 
     const empty = await pair()
     await empty.start()

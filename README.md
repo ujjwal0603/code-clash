@@ -1,5 +1,15 @@
 # CodeClash
 
+## Isolated release candidate
+
+This copy continues revision 61c18a2 and has no configured Git remote. Keep it separate from the original app and database. The development server uses localhost:5183, the API uses 3018 and PostgreSQL uses loopback port 55581. Local guest games run without external compiler or Google credentials. A guest who closes every session cannot recover the account after a restore.
+
+Read the [upgrade plan and acceptance results](docs/UPGRADE.md), [API reference](docs/API.md) and [recovery procedure](docs/RECOVERY.md) before any rollout. The source archive excludes runtime credentials and player data. No installation or push is implied by extracting it.
+
+### Account and service controls
+
+Open **Account** to edit a player name outside a match, see your session expiry or sign other devices out. Verified players keep their name on subsequent sign-ins. Only verified player IDs allowlisted in OPERATOR_IDS see aggregate service activity. Leave it blank for ordinary deployments. Local development defaults to OFFLINE_LINKS=1 to avoid external calls. Set it to 0 explicitly for the production Codeforces metadata refresh.
+
 A multiplayer debugging arcade for two browsers. Play 90-second Bug Hunt or the India-time daily puzzle without any external accounts. Code Duel and ranked play are optional. The original build prompt and architecture are in this directory.
 
 ## Host with friends
@@ -47,11 +57,11 @@ The editor blocks copying, cutting, pasting and dropping code on the client. Thi
 From a PowerShell terminal, when the app is stopped, run the following.
 
 ```powershell
-Set-Location -LiteralPath 'D:\game'
+Set-Location -LiteralPath 'D:\New folder (2)\CodeClash-Next'
 .\Start-CodeClash.ps1
 ```
 
-Open [localhost:5173](http://localhost:5173). This computer has a project-local PostgreSQL 17.5 cluster and pnpm binary under the ignored .local-tools directory. The launcher checks the database, applies migrations, repeats the seed and runs the frontend, server and worker. Stop development with Ctrl+C. See [the runbook](docs/RUNBOOK.md) to stop PostgreSQL. If PowerShell script execution is restricted and PostgreSQL is already running, use `node scripts/dev.mjs`.
+Open [localhost:5183](http://localhost:5183). This computer has a project-local PostgreSQL 17.5 cluster under the ignored .local-tools directory. The desktop preview uses its installed dependencies. The launcher checks the database, applies migrations, repeats the seed and runs the frontend, server and worker. Stop development with Ctrl+C. See [the runbook](docs/RUNBOOK.md) to stop PostgreSQL. If PowerShell script execution is restricted and PostgreSQL is already running, use `node scripts/dev.mjs`.
 
 ## Clean setup with Docker Compose
 
@@ -67,7 +77,7 @@ pnpm db:seed
 pnpm dev
 ```
 
-If Corepack is missing, use `npm install -g pnpm@10.34.10` instead of the first command. In PowerShell use `Copy-Item .env.example .env`. The local ports are 5173 for the browser, 3000 for the API and 55432 for PostgreSQL. Do not run the portable and Docker databases together on this port.
+If Corepack is missing, use `npm install -g pnpm@10.34.10` instead of the first command. In PowerShell use `Copy-Item .env.example .env`. The local ports are 5183 for the browser, 3018 for the API and 55581 for PostgreSQL. Do not run the portable and Docker databases together on this port.
 
 ## Play
 

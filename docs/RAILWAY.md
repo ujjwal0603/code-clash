@@ -17,7 +17,7 @@ Use a [Free workspace](https://docs.railway.com/pricing/free-plan) with no payme
 | `JUDGE_MODE` | `off` |
 | `ENABLE_RANKED` | `false` |
 
-5. In web service Settings, set **Pre-deploy Command** to `pnpm release:db` and **Healthcheck Path** to `/api/v1/health/ready`. Enable Serverless for idle sleep. Apply the changes. The Dockerfile builds the client and sets production mode. The release command runs migrations and seeds 20 Bug Hunts, 10 fixed coding tasks and 18 dynamic problem templates before the server starts. Check the release logs. Configure these settings directly for new services because Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code/reference).
+5. In web service Settings, set **Pre-deploy Command** to `pnpm release:db` and **Healthcheck Path** to `/api/v1/health/ready`. Enable Serverless for idle sleep. Apply the changes. The Dockerfile builds the client and sets production mode. The release command runs migrations and loads 72 debugging puzzles, 28 original tasks, 240 standalone editions and 730 scheduled remixes before the server starts. Check the release logs. Configure these settings directly for new services because Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code/reference).
 6. Open `/api/v1/health/ready` on the generated URL. Check for `{"ok":true}`. Open the home page in two browser profiles, create guests, invite one to a Java Bug Hunt, ready both players, answer and verify the same result on each screen. Send friends the invite link from the game.
 
 ## Online duels

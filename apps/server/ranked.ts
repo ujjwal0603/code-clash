@@ -1,7 +1,9 @@
 import { type DB, env, one, tx } from '../../packages/db'
-import { check, event, available, make, Fault } from './game'
-import { windowFor } from '../../packages/domain/rules'
-import { queue, uuid, empty, cursor } from '../../packages/contracts'
+import { timingSafeEqual } from 'node:crypto'
+import { check, event, available, make, Fault, hash, cap } from './game'
+import { pairings, type Candidate } from '../../packages/domain/rules'
+import { queue, uuid, empty, cursor, pace } from '../../packages/contracts'
+import { sources } from '../../packages/contracts/catalog'
 import * as oauthClient from 'oauth4webapi'
 import { passkeysOn, googleButton } from './signin'
 import { googleEnabled } from './google'
@@ -47,7 +49,7 @@ export async function extras(
     }
     empty.parse(body)
     check(slot.state === 'queued', 'Already paired or expired')
-    await release(c, id, 'cancelled')
+    await release(c, [id], 'cancelled')
     return { state: 'free' }
   }
   if (path.startsWith('attempts/')) {
@@ -77,50 +79,81 @@ export async function extras(
     )
   ).rows
 }
-async function release(c: DB, id: string, reason: string) {
+async function release(c: DB, ids: string[], reason: string) {
   await c.query(
-    "update player_slots set state='free',queued_at=null,heartbeat_at=null where player_id=$1",
-    [id],
+    "update player_slots set state='free',queued_at=null,heartbeat_at=null where player_id=any($1)",
+    [ids],
   )
-  await event(c, id, reason)
+  await c.query('insert into pilot_events(actor,event) select unnest($1::text[]), $2', [
+    ids.map(hash),
+    reason,
+  ])
 }
+
+// A busy clock or problem source cannot crowd out the other queues. Limit both
+// the search and the number of rooms created while the transaction holds locks.
+const perQueue = 80
+const roomsPerPass = 8
 export async function matchmake(): Promise<string[]> {
   return tx(async (c) => {
     const matched: string[] = []
+    if (!(await one(c, 'select pg_try_advisory_xact_lock(92446) acquired')).acquired) return matched
     const stale = await c.query(
-      "select player_id from player_slots where state='queued' and heartbeat_at<now()-interval '45 seconds' order by player_id limit 100 for update skip locked",
+      "select player_id from player_slots where state='queued' and heartbeat_at<=now()-interval '45 seconds' order by player_id limit 100 for update skip locked",
     )
-    for (const r of stale.rows) await release(c, r.player_id, 'expired')
-    if (!enabled() || !(await available(c))) return matched
-    const q = (
-      await c.query(`select p.id,s.pace,s.track,case when s.pace='blitz' then p.blitz_rating else p.rating end rating,extract(epoch from clock_timestamp()-s.queued_at)*1000 wait,
- (select t.player_id from seats a join seats t using(match_id) join matches m on m.id=a.match_id where a.player_id=p.id and t.player_id<>p.id and m.ranked order by m.finished_at desc limit 1) last
- from player_slots s join players p on p.id=s.player_id where s.state='queued' and p.provider_id is not null and s.heartbeat_at>now()-interval '45 seconds' order by s.queued_at,s.player_id limit 80`)
-    ).rows
-    for (const a of q) {
-      const gap = (b: typeof a) => Math.abs(a.rating - b.rating)
-      const repeat = (b: typeof a) => Number(a.last === b.id || b.last === a.id)
-      const b = q
-        .filter(
-          (b) =>
-            b !== a &&
-            a.pace === b.pace &&
-            (a.track === 'Mixed' || b.track === 'Mixed' || a.track === b.track) &&
-            gap(b) <= Math.min(windowFor(+a.wait), windowFor(+b.wait)),
-        )
-        .sort((l, r) => repeat(l) - repeat(r) || gap(l) - gap(r) || r.wait - l.wait)[0]
-      if (!b) continue
+    if (stale.rowCount)
+      await release(
+        c,
+        stale.rows.map((r) => r.player_id),
+        'expired',
+      )
+    if (!enabled()) return matched
+    const { rows: candidates } = await c.query<Candidate & { stamp: string }>(
+      `select p.id,s.pace,s.track,s.queued_at::text stamp,
+        case when s.pace='blitz' then p.blitz_rating else p.rating end rating,
+        (extract(epoch from now()-s.queued_at)*1000)::float8 wait,
+        (select t.player_id from seats a join seats t using(match_id) join matches m on m.id=a.match_id
+          where a.player_id=p.id and t.player_id<>p.id and m.ranked
+          order by m.finished_at desc,m.id limit 1) last
+       from unnest($1::text[]) clocks(pace) cross join unnest($2::text[]) tracks(track)
+       cross join lateral (
+         select player_id,pace,track,queued_at from player_slots
+         where state='queued' and pace=clocks.pace and track=tracks.track
+         and heartbeat_at>now()-interval '45 seconds'
+         order by queued_at,player_id limit $3
+       ) s join players p on p.id=s.player_id
+       where p.provider_id is not null order by s.queued_at,s.player_id`,
+      [pace.options, sources, perQueue],
+    )
+    const pairs = pairings(candidates, roomsPerPass)
+    if (!pairs.length || !(await available(c))) return matched
+    // Room offers should fit today's remaining runs. The ready transaction
+    // still makes the authoritative reservation, including races with practice.
+    const { open } = await one(
+      c,
+      `select greatest(0, ($1::int - coalesce(
+      (select used+reserved from budgets where day=current_date),0))/16 -
+      (select count(*) from matches where ranked and state='WAITING' and finished_at is null))::int as open`,
+      cap(),
+    )
+    for (const [a, b] of pairs.slice(0, open)) {
       const ids = [a.id, b.id].sort()
+      // Match the exact queue entries, including microseconds. A cancelled and
+      // re-entered search must start with a fresh rating window.
       const rows = await c.query(
-        "select player_id,track from player_slots where player_id=any($1) and pace=$2 and state='queued' and heartbeat_at>clock_timestamp()-interval '45 seconds' order by player_id for update",
+        `select player_id,track,queued_at::text stamp from player_slots where player_id=any($1)
+         and pace=$2 and state='queued' and heartbeat_at>clock_timestamp()-interval '45 seconds'
+         order by player_id for update skip locked`,
         [ids, a.pace],
       )
       if (
         rows.rowCount === 2 &&
-        rows.rows.every((r) => r.track === (r.player_id === a.id ? a.track : b.track))
+        rows.rows.every((r) => {
+          const entry = r.player_id === a.id ? a : b
+          return r.track === entry.track && r.stamp === entry.stamp
+        })
       )
         matched.push((await make(c, ids, 'code', true, undefined, undefined, a.pace)).id)
-      break
     }
     return matched
   })
@@ -145,7 +178,7 @@ export async function oauth(
     const state = oauthClient.generateRandomState(),
       verifier = oauthClient.generateRandomCodeVerifier(),
       stamp = String(Date.now())
-    const data = [state, verifier, stamp].join('.')
+    const data = ['github', state, verifier, stamp].join('.')
     const args = new URLSearchParams({
       client_id,
       state,
@@ -158,11 +191,21 @@ export async function oauth(
       redirect: 'https://github.com/login/oauth/authorize?' + args,
     }
   }
-  const [state, verifier, stamp, sig] = cookie.split('.')
+  const [provider, state, verifier, stamp, sig, ...extra] = cookie.split('.')
+  const expected = sign([provider, state, verifier, stamp].join('.'))
+  const age = Date.now() - Number(stamp)
   check(
     path === 'auth/github/callback' &&
-      sig === sign([state, verifier, stamp].join('.')) &&
-      Date.now() - Number(stamp) < 600000,
+      provider === 'github' &&
+      !extra.length &&
+      !!state &&
+      !!verifier &&
+      !!sig &&
+      /^\d{13}$/.test(stamp) &&
+      Buffer.byteLength(sig) === Buffer.byteLength(expected) &&
+      timingSafeEqual(Buffer.from(expected), Buffer.from(sig)) &&
+      age >= 0 &&
+      age < 600000,
     'Sign-in expired',
     403,
   )

@@ -73,7 +73,16 @@ try {
     assert.equal((await fetch(base + '/api/v1/health/ready')).status, 200)
     const html = await fetch(base + '/')
     assert.equal(html.status, 200)
-    assert.match(await html.text(), /CodeClash/)
+    const document = await html.text()
+    assert.match(document, /CodeClash/)
+    assert.equal(html.headers.get('cache-control'), 'no-cache')
+    assert.equal(html.headers.get('x-frame-options'), 'DENY')
+    assert.match(html.headers.get('strict-transport-security')!, /max-age=/)
+    const entry = document.match(/src="(\/assets\/index-[-\w]+\.js)"/)?.[1]
+    assert.ok(entry)
+    const bundle = await fetch(base + entry)
+    assert.equal(bundle.status, 200)
+    assert.match(bundle.headers.get('cache-control')!, /immutable/)
     const auth = await fetch(base + '/api/v1/auth/google/start', {
       redirect: 'manual',
     })

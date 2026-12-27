@@ -46,7 +46,7 @@ export const source = z.strictObject({
   source: z
     .string()
     .min(1)
-    .refine((s) => new TextEncoder().encode(s).length <= 32768),
+    .refine((s) => !s.includes('\0') && new TextEncoder().encode(s).length <= 32768),
 })
 export const empty = z.strictObject({})
 export const cursor = z.strictObject({

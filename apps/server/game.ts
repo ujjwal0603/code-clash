@@ -4,6 +4,7 @@ import { presence, settle, hunt, elo, timely, day } from '../../packages/domain/
 import * as schema from '../../packages/contracts'
 import { botId, chooseCode, targetMs } from './selection'
 import { compilerName } from '../worker/wandbox'
+import { dailyCap } from '../worker/limits'
 export class Fault extends Error {
   constructor(
     public status: number,
@@ -36,7 +37,7 @@ export const event = (
     mode,
     outcome,
   ])
-export const cap = () => Math.max(0, Number(env.JUDGE_DAILY_CAP) || 0)
+export const cap = () => dailyCap(env)
 export async function runtimes(c: DB): Promise<schema.Language[]> {
   if (compilerName() === 'OnlineCompiler.io') return ['cpp', 'java', 'python3']
   if (compilerName()) return ['cpp', 'java']
@@ -119,7 +120,9 @@ export async function make(
       )
     }
   }
-  if (kind === 'code') check(await available(c), 'Judge unavailable or quota full', 503)
+  // The matcher checked provider availability once for its batch. Each room
+  // checks again before reserving its shared budget when both seats are ready.
+  if (kind === 'code' && !ranked) check(await available(c), 'Judge unavailable or quota full', 503)
   // Use the locked slots for both ranked matching and a switch to a timed rival.
   const track =
     ranked || bot?.fromQueue ? (held.find((h) => h.track !== 'Mixed')?.track ?? 'Mixed') : undefined
@@ -212,7 +215,11 @@ export async function finish(
     return
   }
   const ids = (await players(c, m.id)).filter((id) => id !== botId)
-  await slots(c, ids, 'matched')
+  const held = await slots(c, ids, 'matched')
+  check(
+    held.every((s) => s.match_id === m.id),
+    'Match seats changed',
+  )
   if (m.ranked && state === 'FINISHED') {
     const [a, b] = (
       await c.query('select * from players where id=any($1) order by id for update', [ids])
@@ -283,9 +290,18 @@ export async function advance(
     return
   }
   if (now < +m.starts_at) return
-  if (m.kind === 'code')
+  if (m.kind === 'code' && m.next_seq > 1)
     await c.query(
-      `update attempts set verdict='error' where match_id=$1 and verdict='pending' and received_at<=clock_timestamp()-interval '25 seconds'`,
+      `with expired as (
+         update attempts set verdict='error' where match_id=$1 and verdict='pending'
+           and received_at<=clock_timestamp()-interval '25 seconds' returning id
+       ), closed as (
+         update judge_jobs set status='done',lease_until=null,provider_token=null,
+           lease_generation=lease_generation+1,
+           last_error_class=case when dispatched_at is not null then 'uncertain' end
+         where attempt_id in (select id from expired)
+       )
+       delete from submissions where attempt_id in (select id from expired)`,
       [m.id],
     )
   const rows = (
@@ -419,6 +435,7 @@ async function daily(c: DB, id: string, body: unknown) {
       select $1,p.id,p.version from puzzles p
       left join (select puzzle_id,max(day) played from daily_puzzles group by puzzle_id) d on d.puzzle_id=p.id
       where p.enabled and p.kind='bug'
+        and not exists(select 1 from daily_puzzles where day=$1)
       order by d.played asc nulls first,md5(p.id::text||$1::date::text) limit 1 on conflict do nothing`,
     [today],
   )
@@ -576,10 +593,13 @@ export async function command(
           target,
         ])
       }
+      // Budget contention can delay readiness. Both players get the full countdown.
+      const start = (await clock(c)) + 3000
+      const duration = m.kind === 'bug' ? 90_000 : m.pace === 'blitz' ? 180_000 : 600_000
       await c.query("update matches set state='COUNTDOWN',starts_at=$2,ends_at=$3 where id=$1", [
         target,
-        new Date(now + 3000),
-        new Date(now + (m.kind === 'bug' ? 93000 : m.pace === 'blitz' ? 183000 : 603000)),
+        new Date(start),
+        new Date(start + duration),
       ])
     }
   } else if (action === 'rematch') {
@@ -644,12 +664,17 @@ export async function command(
       source = submission.source
       language = submission.language
       check((await runtimes(c)).includes(language), 'That compiler is currently offline', 503)
-      if (type === 'sample')
+      if (type === 'sample') {
+        // Admission spans different matches. Serialize this check through the
+        // enqueue commit so a burst cannot fill all remaining sample slots twice.
+        // Final submissions remain eligible even when the sample queue is full.
+        await c.query('select pg_advisory_xact_lock(92445)')
         check(
-          +(await one(c, "select count(*) n from judge_jobs where status!='done'")).n < 8,
+          !(await one(c, "select 1 from judge_jobs where status!='done' offset 7 limit 1")),
           'Judge busy',
           503,
         )
+      }
     }
     const a = await one(
       c,

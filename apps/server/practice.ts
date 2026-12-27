@@ -11,6 +11,7 @@ type Entry = {
   level: Difficulty
 }
 let refresh: Promise<void> | undefined
+let feed: { expires: number; response: Promise<{ items: Entry[] }> } | undefined
 // The feed contains public problem metadata only. Neither accounts nor source code are sent.
 export function readFeed(data: unknown) {
   const value = data as { status: string; result: { problems: Record<string, unknown>[] } }
@@ -57,7 +58,10 @@ async function fetchFeed() {
     signal: AbortSignal.timeout(9000),
     headers: { 'User-Agent': 'CodeClash/1.0' },
   })
-  if (!res.ok || !res.body) throw Error('Codeforces offline')
+  if (!res.ok || !res.body) {
+    await res.body?.cancel()
+    throw Error('Codeforces offline')
+  }
   const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
@@ -92,6 +96,7 @@ async function refreshFeed() {
       [claim.rows[0].day],
     )
   })
+  feed = undefined
 }
 export function syncLinks() {
   if (process.env.NODE_ENV !== 'production' || process.env.OFFLINE_LINKS === '1') return
@@ -106,20 +111,23 @@ export function syncLinks() {
   return refresh
 }
 
-export async function practice() {
-  const { rows } = await pool.query<{ info: Entry }>(
-    `select info from cf_feed order by imported_on desc, (info->>'contestId')::int desc,code asc`,
-  )
-  return { items: rows.map((r) => r.info) }
+// The feed is public and changes at most daily. Concurrent requests share one
+// database read. Never retain a failed load or cache player-specific results.
+export function practice() {
+  if (feed && Date.now() < feed.expires) return feed.response
+  const response = pool
+    .query<{
+      info: Entry
+    }>(`select info from cf_feed order by imported_on desc, (info->>'contestId')::int desc,code asc`)
+    .then(({ rows }) => ({ items: rows.map((r) => r.info) }))
+  feed = { expires: Date.now() + 60_000, response }
+  void response.catch(() => {
+    if (feed?.response === response) feed = undefined
+  })
+  return response
 }
 
-export async function calendar() {
-  const {
-    rows: [state],
-  } = await pool.query(`select d.elapsed,d.today,d.remaining_ms,
-   (select cf_synced::text from release_calendar where name='library-v1') cf_date
-   from library_day d`)
-  const elapsed: number = state.elapsed
+function releaseSummary(elapsed: number) {
   const unlocked = allCards.filter((card) => (card.release ?? 0) <= elapsed)
   const today = unlocked.filter((card) => card.release === elapsed)
   // After the last new combination, rotate a pair of existing favourites.
@@ -133,9 +141,7 @@ export async function calendar() {
             return singles[elapsed % singles.length].key
           })
   return {
-    day: state.today,
     elapsed,
-    refreshInMs: state.remaining_ms,
     picks,
     added: today.length,
     scheduled: Math.max(0, lastPairDay - elapsed),
@@ -143,6 +149,22 @@ export async function calendar() {
     remixes: unlocked.filter((c) => c.pair).length,
     upcoming:
       elapsed >= lastPairDay ? 'rotation' : elapsed >= lastSingleDay ? 'remixes' : 'editions',
+  }
+}
+
+let summary: ReturnType<typeof releaseSummary> | undefined
+export async function calendar() {
+  const {
+    rows: [state],
+  } = await pool.query(`select d.elapsed,d.today,d.remaining_ms,
+   (select cf_synced::text from release_calendar where name='library-v1') cf_date
+   from library_day d`)
+  // Always read the database clock. Only the catalogue counts are constant for the day.
+  if (!summary || state.elapsed !== summary.elapsed) summary = releaseSummary(state.elapsed)
+  return {
+    ...summary,
+    day: state.today,
+    refreshInMs: state.remaining_ms,
     linksUpdated: state.cf_date,
   }
 }

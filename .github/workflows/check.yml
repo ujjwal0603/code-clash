@@ -10,7 +10,7 @@ jobs:
           POSTGRES_USER: pilot
           POSTGRES_PASSWORD: local_only
           POSTGRES_DB: pilot
-        ports: ["55432:5432"]
+        ports: ["55581:5432"]
         options: --health-cmd "pg_isready -U pilot" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4

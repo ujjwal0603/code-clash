@@ -78,7 +78,7 @@ export async function chooseCode(
    select s.player_id,m.puzzle_id,count(*)::int plays,max(m.finished_at) played,
      row_number() over(partition by s.player_id order by max(m.finished_at) desc,m.puzzle_id) age
    from seats s join matches m on m.id=s.match_id
-   where s.player_id=any($1) and m.kind='code' and m.finished_at>=m.starts_at
+   where $3::text is null and s.player_id=any($1) and m.kind='code' and m.finished_at>=m.starts_at
      and (not $2::boolean or m.ranked)
    group by s.player_id,m.puzzle_id
   ), recent as (
@@ -91,8 +91,10 @@ export async function chooseCode(
    coalesce(extract(epoch from r.played),0)::float8 "seenAt"
   from puzzles p left join recent r on r.puzzle_id=p.id
   where p.enabled and p.kind='code'
+  and ($3::text is null or p.public_spec->>'edition'=$3)
+  and ($4::text is null or (p.public_spec ? 'edition' and p.public_spec->>'difficulty'=$4))
   and coalesce((p.private_spec->>'release')::int,0)<=(select elapsed from library_day)`,
-    [ids, !!options.ranked],
+    [ids, !!options.ranked, options.edition ?? null, options.track ? level : null],
   )
 
   const candidates = rows

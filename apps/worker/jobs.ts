@@ -1,5 +1,6 @@
-import { tx, one, env, type DB } from '../../packages/db'
+import { tx, one, type DB } from '../../packages/db'
 import { type Judge, type Result } from './judge'
+import { inflightLimit } from './limits'
 export async function claim(c: DB, limit: number, leaseSeconds = 7) {
   await c.query('select pg_advisory_xact_lock(92444)')
   const { n } = await one(
@@ -50,9 +51,12 @@ export async function record(c: DB, job: Record<string, any>, result: Result, pr
   )
   if (!ok) return false
   if (done) {
+    // Text columns cannot store a zero byte. Sanitize sample feedback only
+    // after comparing the unmodified program output with the reference.
+    const feedback = job.type === 'sample' ? result.feedback?.replaceAll('\0', '�') : null
     await c.query(
       `update attempts set verdict=case when received_at+interval '25 seconds'<=clock_timestamp() then 'error' else $2 end,safe_feedback=$3 where id=$1 and verdict='pending'`,
-      [job.attempt_id, result.verdict, job.type === 'sample' ? result.feedback : null],
+      [job.attempt_id, result.verdict, feedback],
     )
     await c.query('delete from submissions where attempt_id=$1', [job.attempt_id])
     await c.query('update matches set dirty=true where id=$1', [job.match_id])
@@ -60,7 +64,7 @@ export async function record(c: DB, job: Record<string, any>, result: Result, pr
   return true
 }
 export async function work(judge: Judge) {
-  const job = await tx((c) => claim(c, Math.max(1, Number(env.JUDGE_MAX_INFLIGHT) || 2)))
+  const job = await tx((c) => claim(c, inflightLimit(judge.settings)))
   if (!job) return false
   let result: Result = { verdict: 'pending' },
     provider: string | undefined

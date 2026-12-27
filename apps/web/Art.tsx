@@ -45,7 +45,10 @@ export default function Art() {
         strokeWidth="3"
         fill="#9b91ff"
       />
-      <path d="M0 205h21v-19h22v-21h12v35h25v15h30v17h137v-23h22v-21h24v31h49v27H0z" fill="url(#dots)" />
+      <path
+        d="M0 205h21v-19h22v-21h12v35h25v15h30v17h137v-23h22v-21h24v31h49v27H0z"
+        fill="url(#dots)"
+      />
       <g stroke="#191923" strokeWidth="3" fill="#fff9e6">
         <path d="M9 100V86h15V72h33v13h16v15zM255 64V50h16V38h34v13h13v13z" />
       </g>
@@ -67,7 +70,9 @@ export default function Art() {
         ))}
       </g>
       <ellipse cx="175" cy="201" rx="68" ry="8" fill="#191923" opacity=".6" />
-      <Bug />
+      <g className="mascot">
+        <Bug />
+      </g>
       <path d="M0 231h342v15H0z" fill="#191923" />
       <path d="M1 225h342v11H1z" stroke="#191923" strokeWidth="3" fill="#a5e99c" />
     </svg>

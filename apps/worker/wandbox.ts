@@ -2,9 +2,10 @@ import { normalize } from '../../packages/domain/rules'
 import { type Result } from './judge'
 import { claim, record } from './jobs'
 import { tx, env } from '../../packages/db'
+import { inflightLimit } from './limits'
 
 export const compilerName = () =>
-  env.JUDGE_MODE === 'onlinecompiler' && (env.ONLINECOMPILER_KEY || env.NODE_ENV === 'test')
+  env.JUDGE_MODE === 'onlinecompiler' && (env.ONLINECOMPILER_KEY?.trim() || env.NODE_ENV === 'test')
     ? 'OnlineCompiler.io'
     : env.JUDGE_MODE === 'wandbox'
       ? 'Wandbox'
@@ -16,14 +17,16 @@ export async function evaluate(
   fixture: { input: string; expected: string },
   sample: boolean,
 ): Promise<Result> {
-  const python = language === 'python3' && compilerName() === 'OnlineCompiler.io'
+  const provider = compilerName()
+  if (!provider) return { verdict: 'error' }
+  const online = provider === 'OnlineCompiler.io'
+  const python = language === 'python3' && online
   if (!python && language !== 'cpp' && language !== 'java') return { verdict: 'error' }
   // The provider compiles prog.java. Keep the user's Main entry point package-private.
   const code =
     language === 'java' ? source.replace(/\bpublic\s+class\s+Main\b/g, 'class Main') : source
   const signal = AbortSignal.timeout(17000)
   const run = async (compiler: string): Promise<Result> => {
-    const online = compilerName() === 'OnlineCompiler.io'
     const key = env.ONLINECOMPILER_KEY
     const endpoint = online
       ? key
@@ -98,10 +101,11 @@ export async function evaluate(
 }
 let active = 0
 export function pump() {
-  if (active >= 2) return
+  const limit = Math.min(2, inflightLimit(env))
+  if (active >= limit || !compilerName()) return
   active++
   void (async () => {
-    const job = await tx((c) => claim(c, 2, 21))
+    const job = await tx((c) => claim(c, limit, 21))
     if (!job) return
     const result = job.dispatched_at
       ? { verdict: 'error' }

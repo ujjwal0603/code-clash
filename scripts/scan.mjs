@@ -14,6 +14,8 @@ const keys = [
   'provider_token',
   ...[
     'DATABASE_URL',
+    'CODECLASH_BACKUP_KEY',
+    'RESTORE_DATABASE_URL',
     'JUDGE_AUTH_TOKEN',
     'ONLINECOMPILER_KEY',
     'GOOGLE_CLIENT_SECRET',
